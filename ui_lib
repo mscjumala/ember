@@ -1,1442 +1,1826 @@
 --[[
-    Ember UI Library
-    Ported from C++ ImGui style to Roblox Lua
+    Ember UI Library — Drawing.new backend
+    Style: C++ ImGui port (accent RGB 225,140,30, dark panels, sidebar tabs)
+
     Usage:
         local Ember = loadstring(game:HttpGet("..."))()
-        local Window = Ember:AddWindow("Title", Vector2.new(610, 500))
-        local Tab    = Window:AddTab("Main")
-        local Left   = Tab:AddColumn()
-        local Sect   = Left:AddSection("Settings")
-        Sect:AddToggle("Enabled", false, function(v) end)
-        Sect:AddSlider("Smoothness", 0, 100, 50, 1, function(v) end)
-        Sect:AddDropdown("Mode", {"A","B","C"}, "A", function(v) end)
-        Sect:AddKeybind("Sprint Key", Enum.KeyCode.LeftShift, function() end)
-        Sect:AddColorpicker("Color", Color3.fromRGB(225,140,30), function(v) end)
-        Sect:AddButton("Click Me", function() end)
-        Sect:AddTextbox("Name", "placeholder", function(v) end)
+        local Win   = Ember:CreateWindow("ember", Vector2.new(610, 500))
+        local Tab   = Win:AddTab("Main")
+        local Left  = Tab:AddColumn("left")
+        local Sect  = Left:AddSection("Aim")
+        Sect:AddToggle({ text="Enabled",  flag="aim_on",  default=false, callback=function(v) end })
+        Sect:AddSlider({ text="Smooth",   flag="smooth",  min=0, max=100, default=50, increment=1, callback=function(v) end })
+        Sect:AddDropdown({ text="Weapon", flag="weapon",  values={"AR","SMG"}, default="AR", callback=function(v) end })
+        Sect:AddKeybind({ text="Toggle",  flag="aim_kb",  default=Enum.KeyCode.F, callback=function() end })
+        Sect:AddColorpicker({ text="Color", flag="aim_col", default=Color3.fromRGB(255,255,255), callback=function(v) end })
+        Sect:AddButton({ text="Fire!", callback=function() end })
+        Sect:AddTextbox({ text="Name",   flag="aim_name", default="", callback=function(v) end })
+        Sect:AddLabel({ text="info text" })
+        Sect:AddSeparator({ text="──" })
 ]]
 
-local Ember = {}
-Ember.__index = Ember
+-- ── Services ──────────────────────────────────────────────────────────────
+local Players    = game:GetService("Players")
+local UIS        = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local TweenSvc   = game:GetService("TweenService")
+local Stats      = game:GetService("Stats")
 
--- ── Services ───────────────────────────────────────────────────────────────
-local Players        = game:GetService("Players")
-local UIS            = game:GetService("UserInputService")
-local RunService     = game:GetService("RunService")
-local TweenService   = game:GetService("TweenService")
-local TextService    = game:GetService("TextService")
-local CoreGui        = game:GetService("CoreGui")
+local LP         = Players.LocalPlayer
 
-local LocalPlayer    = Players.LocalPlayer
-local Mouse          = LocalPlayer:GetMouse()
-
--- ── Theme (matching C++ accent EM_R=225 EM_G=140 EM_B=30) ─────────────────
-Ember.Theme = {
-    Accent          = Color3.fromRGB(225, 140, 30),
-    AccentDim       = Color3.fromRGB(180, 110, 20),
-    Background      = Color3.fromRGB(22, 22, 24),        -- window bg
-    Sidebar         = Color3.fromRGB(11, 11, 13),         -- sidebar bg
-    Titlebar        = Color3.fromRGB(14, 14, 16),
-    TitlebarLine    = Color3.fromRGB(36, 36, 40),
-    SectionBg       = Color3.fromRGB(12, 12, 15),
-    SectionBorder   = Color3.fromRGB(38, 38, 44),
-    ItemBg          = Color3.fromRGB(16, 16, 19),
-    ItemBgHover     = Color3.fromRGB(22, 22, 26),
-    ItemBorder      = Color3.fromRGB(40, 40, 46),
-    TrackBg         = Color3.fromRGB(28, 28, 32),
-    CheckboxBg      = Color3.fromRGB(20, 20, 23),
-    Text            = Color3.fromRGB(195, 195, 202),
-    TextDim         = Color3.fromRGB(125, 125, 133),
-    TextLabel       = Color3.fromRGB(128, 128, 135),
-    TabActive       = Color3.fromRGB(235, 235, 238),
-    TabInactive     = Color3.fromRGB(97,  97, 107),
-    Font            = Enum.Font.Gotham,
-    FontSize        = 13,
-    TitleFont       = Enum.Font.GothamBold,
-    TitleFontSize   = 14,
-    SidebarWidth    = 92,
-    TitlebarHeight  = 34,
-    CornerRadius    = 8,
+-- ── Theme  (mirrors C++ defaults) ─────────────────────────────────────────
+local Theme = {
+    -- Accent
+    Accent        = Color3.fromRGB(225,140,30),
+    AccentDark    = Color3.fromRGB(170,104,20),
+    -- Backgrounds
+    WinBg         = Color3.fromRGB(22,22,24),
+    Titlebar      = Color3.fromRGB(14,14,16),
+    Sidebar       = Color3.fromRGB(11,11,13),
+    SidebarActive = Color3.fromRGB(22,22,26),
+    SectionBg     = Color3.fromRGB(12,12,15),
+    ItemBg        = Color3.fromRGB(16,16,19),
+    ItemBgHov     = Color3.fromRGB(24,24,28),
+    DropBg        = Color3.fromRGB(16,16,19),
+    PopupBg       = Color3.fromRGB(17,17,20),
+    TrackBg       = Color3.fromRGB(28,28,32),
+    CheckboxBg    = Color3.fromRGB(20,20,23),
+    -- Borders
+    BdrWin        = Color3.fromRGB(36,36,40),
+    BdrSection    = Color3.fromRGB(38,38,44),
+    BdrItem       = Color3.fromRGB(40,40,46),
+    BdrPopup      = Color3.fromRGB(44,44,50),
+    BdrSep        = Color3.fromRGB(42,42,48),
+    -- Text
+    TextPrimary   = Color3.fromRGB(195,195,202),
+    TextDim       = Color3.fromRGB(125,125,133),
+    TextLabel     = Color3.fromRGB(128,128,135),
+    TextAccent    = Color3.fromRGB(225,140,30),
+    TabActive     = Color3.fromRGB(235,235,238),
+    TabInactive   = Color3.fromRGB(97,97,107),
+    -- Sizes
+    SidebarW      = 92,
+    TitlebarH     = 34,
+    ItemH         = 22,
+    CornerR       = 0,  -- Drawing.new squares are always sharp; radius is cosmetic only in outlines
 }
 
--- ── Flags / state ──────────────────────────────────────────────────────────
-Ember.Flags   = {}   -- flag_name → current value
-Ember._items  = {}   -- all items (for keybind iteration)
-Ember._windows= {}
+-- ── Library table ─────────────────────────────────────────────────────────
+local Ember = {
+    Flags    = {},
+    _windows = {},
+    _items   = {},
+    _draws   = {},
+    _conns   = {},
+    theme    = Theme,
+}
 
--- ── Helpers ────────────────────────────────────────────────────────────────
-local T = Ember.Theme
-
-local function New(cls, props, parent)
-    local i = Instance.new(cls)
-    for k, v in pairs(props) do i[k] = v end
-    if parent then i.Parent = parent end
-    return i
-end
-
-local function Tween(obj, t, props)
-    TweenService:Create(obj, TweenInfo.new(t, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), props):Play()
-end
-
-local function Corner(r, parent)
-    return New("UICorner", {CornerRadius = UDim.new(0, r)}, parent)
-end
-
-local function Stroke(t, c, parent)
-    return New("UIStroke", {Thickness = t, Color = c, ApplyStrokeMode = Enum.ApplyStrokeMode.Border}, parent)
-end
-
-local function VkStr(kc)
-    if not kc or kc == Enum.KeyCode.Unknown then return "None" end
-    local aliases = {
-        LeftShift="LSHIFT", RightShift="RSHIFT",
-        LeftControl="LCTRL", RightControl="RCTRL",
-        LeftAlt="LALT", RightAlt="RALT",
-        BackSpace="BKSP", Return="ENTER",
-        Space="SPC",
+-- ── Signal (lightweight) ──────────────────────────────────────────────────
+local function newSignal()
+    local cbs = {}
+    return {
+        Connect = function(self,fn) local id={}; cbs[id]=fn; return {Disconnect=function() cbs[id]=nil end} end,
+        Fire    = function(self,...) for _,fn in next,cbs do fn(...) end end,
     }
-    return aliases[kc.Name] or kc.Name
 end
 
--- ── Protected GUI wrapper ──────────────────────────────────────────────────
-local function MakeGui(name)
-    local sg = New("ScreenGui", {
-        Name            = name,
-        ResetOnSpawn    = false,
-        ZIndexBehavior  = Enum.ZIndexBehavior.Sibling,
-        DisplayOrder    = 20,
-    }, CoreGui)
-    pcall(function()
-        if syn then syn.protect_gui(sg)
-        elseif gethui then sg.Parent = gethui() end
-    end)
-    return sg
+-- ── Drawing helpers ───────────────────────────────────────────────────────
+local function Draw(class, props)
+    local d = Drawing.new(class)
+    if class == "Square" and props.Filled == nil then props.Filled = true end
+    if props.Visible == nil then props.Visible = true end
+    for k,v in next,props do
+        pcall(function() d[k] = v end)
+    end
+    table.insert(Ember._draws, d)
+    return d
 end
 
--- ══════════════════════════════════════════════════════════════════════════
---  KEYBIND POPUP  (right-click any widget → set key + mode)
--- ══════════════════════════════════════════════════════════════════════════
-local function BuildKeybindPopup(parent, bindData, onlyToggle)
-    --[[
-        bindData = { key = Enum.KeyCode.X, mode = "Hold" }
-        modes: "Always" | "Hold" | "Toggle"
-        onlyToggle: forces mode = "Toggle" and grays others
-    ]]
-    bindData.key  = bindData.key  or Enum.KeyCode.Unknown
-    bindData.mode = bindData.mode or "Hold"
-    if onlyToggle then bindData.mode = "Toggle" end
+local function Conn(signal, fn)
+    local c = signal:Connect(fn)
+    table.insert(Ember._conns, c)
+    return c
+end
 
-    local popup = New("Frame", {
-        Name            = "KeybindPopup",
-        Size            = UDim2.fromOffset(160, 170),
-        BackgroundColor3= Color3.fromRGB(17, 17, 20),
-        Visible         = false,
-        ZIndex          = 50,
-        ClipsDescendants= true,
-    }, parent)
-    Corner(7, popup)
-    Stroke(1, Color3.fromRGB(44, 44, 50), popup)
+-- Convert UDim2 → absolute Vector2 given parent absolute size + pos
+local function Resolve(udim2, parentSize, parentPos)
+    parentSize = parentSize or workspace.CurrentCamera.ViewportSize
+    parentPos  = parentPos  or Vector2.new(0,0)
+    return Vector2.new(
+        parentPos.X + udim2.X.Offset + udim2.X.Scale * parentSize.X,
+        parentPos.Y + udim2.Y.Offset + udim2.Y.Scale * parentSize.Y
+    )
+end
 
-    local padding = New("UIPadding", {
-        PaddingTop  = UDim.new(0,8), PaddingBottom = UDim.new(0,8),
-        PaddingLeft = UDim.new(0,10), PaddingRight = UDim.new(0,10),
-    }, popup)
-    local layout = New("UIListLayout", {
-        SortOrder       = Enum.SortOrder.LayoutOrder,
-        Padding         = UDim.new(0,5),
-    }, popup)
+-- Mouse position
+local function MousePos()
+    return UIS:GetMouseLocation()
+end
 
-    -- Key display row
-    local keyRow = New("Frame", {Size=UDim2.new(1,0,0,16), BackgroundTransparency=1, LayoutOrder=1}, popup)
-    local keyLbl = New("TextLabel", {
-        Text="Key", Size=UDim2.fromOffset(36,16), Font=T.Font,
-        TextSize=12, TextColor3=Color3.fromRGB(102,102,112),
-        BackgroundTransparency=1, TextXAlignment=Enum.TextXAlignment.Left,
-    }, keyRow)
-    local keyVal = New("TextLabel", {
-        Text=VkStr(bindData.key), Size=UDim2.new(1,-38,1,0),
-        Position=UDim2.fromOffset(38,0),
-        Font=T.Font, TextSize=12, TextColor3=T.Accent,
-        BackgroundTransparency=1, TextXAlignment=Enum.TextXAlignment.Left,
-    }, keyRow)
+-- Check if mouse is inside a rect (Vector2 pos, Vector2 size)
+local function Inside(pos, size)
+    local m = MousePos()
+    return m.X >= pos.X and m.Y >= pos.Y and m.X <= pos.X+size.X and m.Y <= pos.Y+size.Y
+end
 
-    -- Set Key button
-    local capturing = false
-    local setBtn = New("TextButton", {
-        Text        = "  Set Key  ",
-        Size        = UDim2.new(1,0,0,24),
-        Font        = T.Font, TextSize=12,
-        BackgroundColor3 = Color3.fromRGB(36,36,42),
-        TextColor3  = Color3.fromRGB(148,148,158),
-        AutoButtonColor = false,
-        LayoutOrder = 2,
-    }, popup)
-    Corner(5, setBtn)
+-- ── Input signals (library-wide) ─────────────────────────────────────────
+local _mb1down  = newSignal()
+local _mb1up    = newSignal()
+local _mousemov = newSignal()
+local _mb1held  = false
 
-    -- Divider
-    New("Frame",{Size=UDim2.new(1,0,0,1),BackgroundColor3=Color3.fromRGB(40,40,46),LayoutOrder=3},popup)
+Conn(UIS.InputBegan, function(inp,gp)
+    if inp.UserInputType == Enum.UserInputType.MouseButton1 then
+        _mb1held = true; _mb1down:Fire(MousePos())
+    end
+end)
+Conn(UIS.InputEnded, function(inp,gp)
+    if inp.UserInputType == Enum.UserInputType.MouseButton1 then
+        _mb1held = false; _mb1up:Fire(MousePos())
+    end
+end)
+Conn(UIS.InputChanged, function(inp,gp)
+    if inp.UserInputType == Enum.UserInputType.MouseMovement then
+        _mousemov:Fire(MousePos())
+    end
+end)
 
-    -- Mode header
-    New("TextLabel",{
-        Text="Mode", Size=UDim2.new(1,0,0,14), Font=T.Font, TextSize=12,
-        TextColor3=Color3.fromRGB(102,102,112), BackgroundTransparency=1,
-        TextXAlignment=Enum.TextXAlignment.Left, LayoutOrder=4,
-    }, popup)
+-- ── Key name shortener ────────────────────────────────────────────────────
+local _keyAliases = {
+    LeftShift="LSHIFT",RightShift="RSHIFT",
+    LeftControl="LCTRL",RightControl="RCTRL",
+    LeftAlt="LALT",RightAlt="RALT",
+    BackSpace="BKSP",Return="ENTER",Space="SPC",
+}
+local function KeyName(kc)
+    if not kc or kc == Enum.KeyCode.Unknown then return "None" end
+    return _keyAliases[kc.Name] or kc.Name
+end
 
-    local modes = {"Always","Hold","Toggle"}
-    local modeButtons = {}
-    for idx, mode in ipairs(modes) do
-        local disabled = onlyToggle and mode ~= "Toggle"
-        local btn = New("TextButton", {
-            Text        = mode,
-            Size        = UDim2.new(1,0,0,18),
-            Font        = T.Font, TextSize=12,
-            BackgroundColor3 = Color3.fromRGB(0,0,0),
-            BackgroundTransparency = bindData.mode == mode and 0.82 or 1,
-            TextColor3  = disabled and Color3.fromRGB(82,82,86)
-                          or (bindData.mode == mode and T.Accent or Color3.fromRGB(165,165,173)),
-            AutoButtonColor = false,
-            TextXAlignment  = Enum.TextXAlignment.Left,
-            LayoutOrder = 4+idx,
-        }, popup)
-        Corner(4, btn)
-        if not disabled then
-            btn.MouseButton1Click:Connect(function()
-                bindData.mode = mode
-                for _, b in ipairs(modeButtons) do
-                    b.BackgroundTransparency = b.Text == mode and 0.82 or 1
-                    b.TextColor3 = b.Text == mode and T.Accent or Color3.fromRGB(165,165,173)
-                end
-            end)
-        end
-        table.insert(modeButtons, btn)
+-- ── Lerp color ────────────────────────────────────────────────────────────
+local function LerpC3(a,b,t)
+    return Color3.new(
+        a.R+(b.R-a.R)*t,
+        a.G+(b.G-a.G)*t,
+        a.B+(b.B-a.B)*t
+    )
+end
+
+-- ═══════════════════════════════════════════════════════════════════════════
+--  KEYBIND POPUP  (shared floating panel, Drawing.new based)
+-- ═══════════════════════════════════════════════════════════════════════════
+--[[
+    A single global popup panel is reused.  When any widget calls
+    _KbPopup.Open(bindData, anchorPos), the panel moves to anchorPos
+    and shows controls for that bindData = { key, mode }.
+    modes: "Toggle" | "Hold" | "Always"
+]]
+local _KbPopup = (function()
+    local T = Theme
+    local PW, PH = 160, 172  -- panel width/height
+
+    -- Panel root
+    local bg = Draw("Square",{Color=T.PopupBg,  Size=Vector2.new(PW,PH),   ZIndex=200, Visible=false})
+    local b1 = Draw("Square",{Color=T.BdrPopup, Size=Vector2.new(PW+2,PH+2),ZIndex=199,Visible=false})
+
+    -- "Key: X" row
+    local keyLblTxt = Draw("Text",{Text="Key",   Color=Color3.fromRGB(102,102,112),Font=2,Size=12,ZIndex=202,Visible=false,Outline=true})
+    local keyValTxt = Draw("Text",{Text="None",  Color=T.Accent,               Font=2,Size=12,ZIndex=202,Visible=false,Outline=true})
+
+    -- "Set Key" button
+    local setBtn    = Draw("Square",{Color=Color3.fromRGB(36,36,42), Size=Vector2.new(PW-16,20), ZIndex=202,Visible=false})
+    local setBtnTxt = Draw("Text",{Text="  Set Key  ",Color=Color3.fromRGB(148,148,158),Font=2,Size=12,ZIndex=203,Visible=false,Outline=true})
+
+    -- Separator
+    local sep1 = Draw("Square",{Color=T.BdrItem,Size=Vector2.new(PW-16,1),ZIndex=202,Visible=false})
+
+    -- "Mode" label
+    local modeLblTxt= Draw("Text",{Text="Mode",Color=Color3.fromRGB(102,102,112),Font=2,Size=12,ZIndex=202,Visible=false,Outline=true})
+
+    -- Mode rows x3
+    local modeNames = {"Always","Hold","Toggle"}
+    local modeBgs   = {}
+    local modeTxts  = {}
+    for i=1,3 do
+        modeBgs[i]  = Draw("Square",{Color=Color3.fromRGB(0,0,0),Transparency=1,Size=Vector2.new(PW-16,18),ZIndex=202,Visible=false})
+        modeTxts[i] = Draw("Text",{Text=modeNames[i],Color=Color3.fromRGB(165,165,173),Font=2,Size=12,ZIndex=203,Visible=false,Outline=true})
     end
 
-    -- Divider
-    New("Frame",{Size=UDim2.new(1,0,0,1),BackgroundColor3=Color3.fromRGB(40,40,46),LayoutOrder=8},popup)
+    -- Separator 2
+    local sep2 = Draw("Square",{Color=T.BdrItem,Size=Vector2.new(PW-16,1),ZIndex=202,Visible=false})
 
-    -- Clear
-    local clearBtn = New("TextButton", {
-        Text="Clear Key", Size=UDim2.new(1,0,0,18),
-        Font=T.Font, TextSize=12,
-        BackgroundColor3=Color3.fromRGB(0,0,0), BackgroundTransparency=1,
-        TextColor3=Color3.fromRGB(148,72,66),
-        AutoButtonColor=false,
-        TextXAlignment=Enum.TextXAlignment.Left, LayoutOrder=9,
-    }, popup)
-    Corner(4, clearBtn)
+    -- "Clear Key" row
+    local clearBg  = Draw("Square",{Color=Color3.fromRGB(0,0,0),Transparency=1,Size=Vector2.new(PW-16,18),ZIndex=202,Visible=false})
+    local clearTxt = Draw("Text",{Text="Clear Key",Color=Color3.fromRGB(148,72,66),Font=2,Size=12,ZIndex=203,Visible=false,Outline=true})
 
-    -- Resize popup to content
-    layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
-        popup.Size = UDim2.fromOffset(160, layout.AbsoluteContentSize.Y + 18)
-    end)
+    local _bind     = nil   -- current bindData being edited
+    local _capturing= false
+    local _open     = false
 
-    -- Capture logic
-    local captureConn
-    setBtn.MouseButton1Click:Connect(function()
-        if capturing then return end
-        capturing = true
-        setBtn.Text = "  Press a key..."
-        setBtn.TextColor3 = T.Accent
-        setBtn.BackgroundColor3 = Color3.fromRGB(60,45,15)
-        captureConn = UIS.InputBegan:Connect(function(inp, gp)
-            if gp then return end
-            if inp.UserInputType == Enum.UserInputType.Keyboard then
-                bindData.key = inp.KeyCode
-                keyVal.Text  = VkStr(bindData.key)
+    local allObjs = {bg,b1,keyLblTxt,keyValTxt,setBtn,setBtnTxt,sep1,modeLblTxt,sep2,clearBg,clearTxt}
+    for _,o in ipairs(modeBgs)  do table.insert(allObjs,o) end
+    for _,o in ipairs(modeTxts) do table.insert(allObjs,o) end
+
+    local function setVisible(v)
+        _open = v
+        for _,o in ipairs(allObjs) do o.Visible = v end
+    end
+
+    local function layout(pos)
+        -- pos = top-left of popup
+        local x,y = pos.X, pos.Y
+        bg.Position  = Vector2.new(x,y)
+        b1.Position  = Vector2.new(x-1,y-1)
+
+        local pad = 8
+        local cx  = x + pad
+        local cy  = y + pad
+
+        keyLblTxt.Position = Vector2.new(cx, cy)
+        keyValTxt.Position = Vector2.new(cx+38, cy)
+        cy = cy + 16
+
+        setBtn.Position    = Vector2.new(cx, cy)
+        setBtnTxt.Position = Vector2.new(cx+4, cy+4)
+        cy = cy + 24 + 4
+
+        sep1.Position = Vector2.new(cx, cy);  cy = cy + 5
+
+        modeLblTxt.Position = Vector2.new(cx, cy); cy = cy + 16
+
+        for i=1,3 do
+            modeBgs[i].Position  = Vector2.new(cx, cy)
+            modeTxts[i].Position = Vector2.new(cx+4, cy+2)
+            cy = cy + 20
+        end
+
+        cy = cy + 4
+        sep2.Position   = Vector2.new(cx, cy); cy = cy + 5
+        clearBg.Position= Vector2.new(cx, cy)
+        clearTxt.Position=Vector2.new(cx+4, cy+2)
+    end
+
+    local function refreshModeHighlights()
+        if not _bind then return end
+        for i,n in ipairs(modeNames) do
+            local sel = (_bind.mode == n)
+            modeBgs[i].Transparency  = sel and 0.82 or 1
+            modeBgs[i].Color         = sel and T.Accent or Color3.fromRGB(0,0,0)
+            modeTxts[i].Color        = sel and T.Accent or Color3.fromRGB(165,165,173)
+        end
+    end
+
+    -- Input handling inside popup
+    Conn(_mb1down, function(mp)
+        if not _open or not _bind then return end
+
+        -- Set Key button
+        if Inside(setBtn.Position, setBtn.Size) then
+            if not _capturing then
+                _capturing = true
+                setBtnTxt.Text  = "  Press a key..."
+                setBtnTxt.Color = T.Accent
+                setBtn.Color    = Color3.fromRGB(60,45,15)
             end
-            capturing = false
-            captureConn:Disconnect()
-            setBtn.Text = "  Set Key  "
-            setBtn.TextColor3 = Color3.fromRGB(148,148,158)
-            setBtn.BackgroundColor3 = Color3.fromRGB(36,36,42)
-        end)
+            return
+        end
+
+        -- Mode rows
+        for i=1,3 do
+            if Inside(modeBgs[i].Position, modeBgs[i].Size) then
+                _bind.mode = modeNames[i]
+                refreshModeHighlights()
+                return
+            end
+        end
+
+        -- Clear key
+        if Inside(clearBg.Position, clearBg.Size) then
+            _bind.key = Enum.KeyCode.Unknown
+            keyValTxt.Text = "None"
+            return
+        end
+
+        -- Clicked outside → close
+        if not Inside(bg.Position, bg.Size) then
+            setVisible(false)
+        end
     end)
 
-    clearBtn.MouseButton1Click:Connect(function()
-        bindData.key = Enum.KeyCode.Unknown
-        keyVal.Text  = "None"
+    Conn(UIS.InputBegan, function(inp,gp)
+        if _capturing and not gp then
+            if inp.UserInputType == Enum.UserInputType.Keyboard then
+                _bind.key = inp.KeyCode
+                keyValTxt.Text = KeyName(inp.KeyCode)
+            else
+                _bind.key = Enum.KeyCode.Unknown
+                keyValTxt.Text = "None"
+            end
+            _capturing = false
+            setBtnTxt.Text  = "  Set Key  "
+            setBtnTxt.Color = Color3.fromRGB(148,148,158)
+            setBtn.Color    = Color3.fromRGB(36,36,42)
+        end
     end)
 
-    return popup, bindData
-end
+    return {
+        Open = function(bindData, anchorPos)
+            _bind = bindData
+            _capturing = false
+            setBtnTxt.Text  = "  Set Key  "
+            setBtnTxt.Color = Color3.fromRGB(148,148,158)
+            setBtn.Color    = Color3.fromRGB(36,36,42)
+            keyValTxt.Text  = KeyName(bindData.key)
 
--- ══════════════════════════════════════════════════════════════════════════
---  SECTION object  (holds widgets)
--- ══════════════════════════════════════════════════════════════════════════
+            -- Clamp popup inside screen
+            local vp = workspace.CurrentCamera.ViewportSize
+            local px = math.clamp(anchorPos.X, 0, vp.X - PW - 4)
+            local py = math.clamp(anchorPos.Y, 0, vp.Y - PH - 4)
+            layout(Vector2.new(px, py))
+            refreshModeHighlights()
+            setVisible(true)
+        end,
+        Close = function()
+            setVisible(false)
+        end,
+        IsOpen = function() return _open end,
+    }
+end)()
+
+-- ═══════════════════════════════════════════════════════════════════════════
+--  SECTION
+-- ═══════════════════════════════════════════════════════════════════════════
 local Section = {}
 Section.__index = Section
 
-function Section.new(column, name)
-    local self = setmetatable({}, Section)
-    self._column  = column
-    self._name    = name
-    self._widgets = {}
+function Section.new(column, name, absPos, absWidth)
+    local self  = setmetatable({}, Section)
+    self._name  = name
+    self._col   = column
+    self._pos   = absPos    -- Vector2, updated by column layout
+    self._w     = absWidth
+    self._items = {}
+    self._h     = 0         -- computed height
 
-    -- Outer wrapper (auto-sizes)
-    self._frame = New("Frame", {
-        Name = name.."_Section",
-        BackgroundColor3 = T.SectionBg,
-        Size = UDim2.new(1, 0, 0, 30),
-        AutomaticSize = Enum.AutomaticSize.Y,
-        ClipsDescendants = false,
-    }, column._frame)
-    Corner(7, self._frame)
-    Stroke(1, T.SectionBorder, self._frame)
+    local T = Theme
 
-    -- Accent dot + label bar at top
-    local header = New("Frame", {
-        Size = UDim2.new(1,0,0,20),
-        BackgroundTransparency = 1,
-    }, self._frame)
-    New("Frame",{
-        Size=UDim2.fromOffset(6,6), Position=UDim2.fromOffset(10,7),
-        BackgroundColor3=T.Accent, Rotation=45,
-    }, header)  -- diamond dot
-    New("TextLabel",{
-        Text=name, Position=UDim2.fromOffset(24,2),
-        Size=UDim2.new(1,-30,0,16),
-        Font=T.TitleFont, TextSize=T.FontSize,
-        TextColor3=T.Accent, BackgroundTransparency=1,
-        TextXAlignment=Enum.TextXAlignment.Left,
-    }, header)
-    -- Separator line
-    New("Frame",{
-        Size=UDim2.new(1,-20,0,1), Position=UDim2.fromOffset(10,19),
-        BackgroundColor3=Color3.fromRGB(38,38,44),
-    }, header)
+    -- Background
+    self._bg   = Draw("Square",{Color=T.SectionBg,   ZIndex=20, Size=Vector2.new(absWidth,20), Position=absPos})
+    -- Top accent line
+    self._line = Draw("Square",{Color=T.Accent,       ZIndex=21, Size=Vector2.new(absWidth,1),  Position=absPos})
+    -- Border
+    self._bdr  = Draw("Square",{Color=T.BdrSection,  ZIndex=19, Filled=false,
+        Size=Vector2.new(absWidth+2,20), Position=Vector2.new(absPos.X-1,absPos.Y-1)})
+    -- Dot (accent circle approximated by a small square)
+    self._dot  = Draw("Square",{Color=T.Accent, ZIndex=22, Size=Vector2.new(6,6),
+        Position=Vector2.new(absPos.X+8, absPos.Y+7)})
+    -- Label
+    self._lbl  = Draw("Text",{Text=name, Color=T.TextAccent, Font=2, Size=13,
+        ZIndex=22, Position=Vector2.new(absPos.X+20, absPos.Y+2), Outline=true})
+    -- Separator under header
+    self._sep  = Draw("Square",{Color=T.BdrSection, ZIndex=21, Size=Vector2.new(absWidth,1),
+        Position=Vector2.new(absPos.X, absPos.Y+20)})
 
-    -- Content area
-    self._content = New("Frame",{
-        Size = UDim2.new(1,0,0,0),
-        Position = UDim2.fromOffset(0, 22),
-        AutomaticSize = Enum.AutomaticSize.Y,
-        BackgroundTransparency = 1,
-    }, self._frame)
-    local padding = New("UIPadding",{
-        PaddingTop=UDim.new(0,6), PaddingBottom=UDim.new(0,8),
-        PaddingLeft=UDim.new(0,8), PaddingRight=UDim.new(0,8),
-    }, self._content)
-    self._layout = New("UIListLayout",{
-        SortOrder=Enum.SortOrder.LayoutOrder,
-        Padding=UDim.new(0,6),
-    }, self._content)
-
+    self._contentY = absPos.Y + 22  -- where items start
+    self:_reflow()
     return self
 end
 
--- ── SHARED: Keybind state runner (called per-frame by window) ─────────────
--- Each widget that supports keybinds registers itself:
---   { bindData={key,mode}, value, onToggle }
-
--- ── Helper: right-click popup anchor on an element ───────────────────────
-function Section:_attachPopup(host, popup, corner)
-    -- corner: "BottomRight" | "BottomLeft"
-    host.MouseButton2Click:Connect(function()
-        -- position popup relative to host
-        local abs = host.AbsolutePosition
-        local sz  = host.AbsoluteSize
-        popup.Position = UDim2.fromOffset(sz.X - popup.AbsoluteSize.X, sz.Y + 4)
-        popup.Visible  = not popup.Visible
-    end)
-    -- close when clicking elsewhere
-    UIS.InputBegan:Connect(function(inp)
-        if inp.UserInputType == Enum.UserInputType.MouseButton1 then
-            -- slight delay so the toggle above fires first
-            task.defer(function()
-                if popup.Visible then
-                    -- check if mouse is inside popup
-                    local mp = UIS:GetMouseLocation()
-                    local ap = popup.AbsolutePosition
-                    local as = popup.AbsoluteSize
-                    if mp.X < ap.X or mp.X > ap.X+as.X or mp.Y < ap.Y or mp.Y > ap.Y+as.Y then
-                        popup.Visible = false
-                    end
-                end
-            end)
-        end
-    end)
+function Section:_reflow()
+    local T   = Theme
+    local pad = 6
+    local cy  = self._contentY
+    for _, item in ipairs(self._items) do
+        item:_moveTo(Vector2.new(self._pos.X + 8, cy))
+        cy = cy + item._h + pad
+    end
+    local totalH = (cy - self._contentY) + 6 + 22
+    self._h = totalH
+    -- resize bg + bdr
+    self._bg.Size  = Vector2.new(self._w, totalH)
+    self._bdr.Size = Vector2.new(self._w+2, totalH+2)
 end
 
--- ── TOGGLE ────────────────────────────────────────────────────────────────
-function Section:AddToggle(name, default, callback, flag)
-    local state   = default or false
-    callback      = callback or function() end
-    local bindData = {key=Enum.KeyCode.Unknown, mode="Toggle"}
-    local prev_kb  = false
+function Section:_moveTo(pos)
+    local dy = pos.Y - self._pos.Y
+    local dx = pos.X - self._pos.X
+    self._pos = pos
+    self._contentY = self._contentY + dy
+    -- move all drawings
+    for _, d in ipairs({self._bg,self._line,self._bdr,self._dot,self._lbl,self._sep}) do
+        d.Position = Vector2.new(d.Position.X+dx, d.Position.Y+dy)
+    end
+    for _, item in ipairs(self._items) do
+        item:_shiftAll(dx, dy)
+    end
+end
 
-    local row = New("TextButton", {
-        Name            = name.."_Toggle",
-        Size            = UDim2.new(1, 0, 0, 22),
-        BackgroundTransparency = 1,
-        AutoButtonColor = false,
-        Text            = "",
-        LayoutOrder     = #self._layout:GetChildren(),
-    }, self._content)
+function Section:_setVisible(v)
+    for _, d in ipairs({self._bg,self._line,self._bdr,self._dot,self._lbl,self._sep}) do
+        d.Visible = v
+    end
+    for _, item in ipairs(self._items) do
+        item:_setVisible(v)
+    end
+end
+
+function Section:_addItem(item)
+    table.insert(self._items, item)
+    self:_reflow()
+    -- bubble up to column
+    if self._col then self._col:_reflow() end
+end
+
+-- ── Widget factory helpers (shared drawing patterns) ─────────────────────
+
+-- Draws a flat item box: returns {bg, bdr, hov}
+-- hov is whether mouse is currently inside
+local function _itemBox(pos, w, h, zBase)
+    local T = Theme
+    local bg  = Draw("Square",{Color=T.ItemBg,   Size=Vector2.new(w,h),   Position=pos, ZIndex=zBase})
+    local bdr = Draw("Square",{Color=T.BdrItem,  Size=Vector2.new(w+2,h+2), Position=Vector2.new(pos.X-1,pos.Y-1), ZIndex=zBase-1, Filled=false})
+    return bg, bdr
+end
+
+-- ── Generic widget base ───────────────────────────────────────────────────
+local Widget = {}
+Widget.__index = Widget
+
+function Widget:_moveTo(pos)  -- override per widget
+end
+function Widget:_shiftAll(dx,dy)  -- override per widget
+end
+function Widget:_setVisible(v)  -- override per widget
+end
+
+-- ═══════════════════════════════════════════════════════════════════════════
+--  TOGGLE widget
+-- ═══════════════════════════════════════════════════════════════════════════
+local Toggle = setmetatable({}, {__index=Widget})
+Toggle.__index = Toggle
+
+function Toggle.new(section, data)
+    local self = setmetatable({}, Toggle)
+    self._sec  = section
+    self._text = data.text or ""
+    self._flag = data.flag
+    self._cb   = data.callback or function() end
+    self._state= data.default or false
+    self._bind = {key=Enum.KeyCode.Unknown, mode="Toggle"}
+    self._prev = false
+    self._h    = 22
+    self._draws= {}
+
+    local T  = Theme
+    local pos= Vector2.new(0,0)
+    local w  = section._w - 16
+    local z  = 30
 
     -- Checkbox box
-    local box = New("Frame", {
-        Size            = UDim2.fromOffset(14, 14),
-        Position        = UDim2.fromOffset(0, 4),
-        BackgroundColor3= T.CheckboxBg,
-    }, row)
-    Corner(4, box)
-    local boxStroke = Stroke(1, Color3.fromRGB(46,46,52), box)
-
-    -- Checkmark (ImageLabel trick — use lines drawn via Frame)
-    local check = New("Frame", {
-        Size            = UDim2.fromOffset(8,8),
-        Position        = UDim2.fromOffset(3,3),
-        BackgroundColor3= T.Titlebar,
-        Visible         = state,
-    }, box)
-    Corner(2, check)
-
+    local box     = Draw("Square",{Color=T.CheckboxBg, Size=Vector2.new(14,14), Position=pos, ZIndex=z})
+    local boxBdr  = Draw("Square",{Color=Color3.fromRGB(46,46,52), Size=Vector2.new(16,16), Position=pos, ZIndex=z-1, Filled=false})
+    -- Check fill (visible when on)
+    local chk     = Draw("Square",{Color=T.Titlebar, Size=Vector2.new(8,8), Position=pos, ZIndex=z+1, Visible=self._state})
     -- Label
-    local lbl = New("TextLabel",{
-        Text            = name,
-        Position        = UDim2.fromOffset(22, 0),
-        Size            = UDim2.new(1,-22,1,0),
-        Font            = T.Font, TextSize = T.FontSize,
-        TextColor3      = state and T.Text or T.TextDim,
-        BackgroundTransparency = 1,
-        TextXAlignment  = Enum.TextXAlignment.Left,
-    }, row)
+    local lbl     = Draw("Text",{Text=self._text, Color=self._state and T.TextPrimary or T.TextDim,
+                        Font=2, Size=13, ZIndex=z, Outline=true, Position=pos})
+    -- Keybind badge
+    local kbLbl   = Draw("Text",{Text="", Color=Color3.fromRGB(120,85,20), Font=2, Size=11, ZIndex=z, Outline=true, Position=pos})
 
-    -- Keybind badge (shown when bound)
-    local kbLabel = New("TextLabel",{
-        Text            = "",
-        Size            = UDim2.fromOffset(50, 22),
-        Position        = UDim2.new(1,-52,0,0),
-        Font            = T.Font, TextSize = 11,
-        TextColor3      = Color3.fromRGB(120,85,20),
-        BackgroundTransparency = 1,
-        TextXAlignment  = Enum.TextXAlignment.Right,
-    }, row)
-
-    -- Popup
-    local popup = BuildKeybindPopup(row, bindData, false)
-    popup.Position = UDim2.fromOffset(0, 24)
-    self:_attachPopup(row, popup)
+    self._draws = {box=box, boxBdr=boxBdr, chk=chk, lbl=lbl, kbLbl=kbLbl}
+    self._allD  = {box,boxBdr,chk,lbl,kbLbl}
 
     local function applyState(v)
-        state = v
-        check.Visible = v
-        box.BackgroundColor3 = v and T.Accent or T.CheckboxBg
-        boxStroke.Color = v and T.AccentDim or Color3.fromRGB(46,46,52)
-        lbl.TextColor3  = v and T.Text or T.TextDim
-        if flag then Ember.Flags[flag] = v end
-        pcall(callback, v)
+        self._state = v
+        chk.Visible       = v
+        box.Color         = v and T.Accent or T.CheckboxBg
+        boxBdr.Color      = v and T.AccentDark or Color3.fromRGB(46,46,52)
+        lbl.Color         = v and T.TextPrimary or T.TextDim
+        if self._flag then Ember.Flags[self._flag] = v end
+        pcall(self._cb, v)
     end
-    applyState(state)
+    applyState(self._state)
+    self._apply = applyState
 
-    row.MouseButton1Click:Connect(function()
-        applyState(not state)
+    -- Click detection
+    Conn(_mb1down, function(mp)
+        if not box.Visible then return end
+        -- hit area: whole row width
+        local rowPos = box.Position
+        local rowSz  = Vector2.new(w, 22)
+        if Inside(rowPos, rowSz) then
+            applyState(not self._state)
+        end
     end)
 
-    -- Hover effect
-    row.MouseEnter:Connect(function() lbl.TextColor3 = T.Text end)
-    row.MouseLeave:Connect(function() lbl.TextColor3 = state and T.Text or T.TextDim end)
-
-    local obj = {_type="Toggle", _bind=bindData, _state=function() return state end}
-    obj.Set = function(v) applyState(v) end
-    obj.Get = function()  return state end
+    -- Right-click → keybind popup
+    Conn(UIS.InputBegan, function(inp,gp)
+        if gp or not box.Visible then return end
+        if inp.UserInputType == Enum.UserInputType.MouseButton2 then
+            local rowPos = box.Position
+            if Inside(rowPos, Vector2.new(w,22)) then
+                _KbPopup.Open(self._bind, Vector2.new(rowPos.X+w, rowPos.Y))
+            end
+        end
+    end)
 
     -- Register for keybind runtime
-    table.insert(Ember._items, {
-        bind    = bindData,
-        toggle  = function() applyState(not state) end,
-        kbLabel = kbLabel,
-    })
+    table.insert(Ember._items, self)
 
-    return obj
+    if self._flag then Ember.Flags[self._flag] = self._state end
+    section:_addItem(self)
+    return self
 end
 
--- ── SLIDER ────────────────────────────────────────────────────────────────
-function Section:AddSlider(name, min, max, default, increment, callback, flag)
-    min       = min or 0
-    max       = max or 100
-    default   = math.clamp(default or min, min, max)
-    increment = increment or 1
-    callback  = callback or function() end
-    local value    = default
-    local bindData = {key=Enum.KeyCode.Unknown, mode="Hold"}
-    local dragging = false
+function Toggle:_moveTo(pos)
+    local T = Theme
+    local d = self._draws
+    d.box.Position    = pos
+    d.boxBdr.Position = Vector2.new(pos.X-1, pos.Y-1)
+    d.chk.Position    = Vector2.new(pos.X+3, pos.Y+3)
+    d.lbl.Position    = Vector2.new(pos.X+22, pos.Y+2)
+    d.kbLbl.Position  = Vector2.new(pos.X + self._sec._w - 16 - 54, pos.Y+4)
+end
 
-    local wrap = New("Frame",{
-        Size=UDim2.new(1,0,0,36),
-        BackgroundTransparency=1,
-        LayoutOrder=#self._layout:GetChildren(),
-    }, self._content)
+function Toggle:_shiftAll(dx,dy)
+    for _,d in ipairs(self._allD) do
+        d.Position = Vector2.new(d.Position.X+dx, d.Position.Y+dy)
+    end
+end
 
-    -- Label + value row
-    local topRow = New("Frame",{Size=UDim2.new(1,0,0,16), BackgroundTransparency=1},wrap)
-    local nameLbl = New("TextLabel",{
-        Text=name, Size=UDim2.new(1,-44,1,0),
-        Font=T.Font, TextSize=T.FontSize,
-        TextColor3=T.TextLabel, BackgroundTransparency=1,
-        TextXAlignment=Enum.TextXAlignment.Left,
-    }, topRow)
-    local valBadge = New("Frame",{
-        Size=UDim2.fromOffset(40,16),
-        Position=UDim2.new(1,-40,0,0),
-        BackgroundColor3=Color3.fromRGB(17,17,20),
-    }, topRow)
-    Corner(5, valBadge)
-    Stroke(0.8, Color3.fromRGB(38,38,44), valBadge)
-    local valLbl = New("TextLabel",{
-        Size=UDim2.fromScale(1,1),
-        Font=T.Font, TextSize=11,
-        TextColor3=T.Text, BackgroundTransparency=1,
-        Text=tostring(default),
-    }, valBadge)
+function Toggle:_setVisible(v)
+    for _,d in ipairs(self._allD) do d.Visible = v end
+end
 
-    -- Track
-    local trackWrap = New("TextButton",{
-        Size=UDim2.new(1,0,0,12),
-        Position=UDim2.fromOffset(0,18),
-        BackgroundColor3=T.TrackBg,
-        AutoButtonColor=false, Text="",
-    }, wrap)
-    Corner(6, trackWrap)
+function Toggle:_tick()
+    -- update keybind badge text each frame
+    local d = self._draws
+    if self._bind.key ~= Enum.KeyCode.Unknown then
+        d.kbLbl.Text = "["..KeyName(self._bind.key).."]"
+    else
+        d.kbLbl.Text = ""
+    end
+    -- keybind runtime
+    if self._bind.key ~= Enum.KeyCode.Unknown then
+        local held = UIS:IsKeyDown(self._bind.key)
+        if self._bind.mode == "Toggle" then
+            if held and not self._prev then self._apply(not self._state) end
+            self._prev = held
+        elseif self._bind.mode == "Hold" then
+            if held ~= self._state then self._apply(held) end
+        elseif self._bind.mode == "Always" then
+            if not self._state then self._apply(true) end
+        end
+    end
+end
 
-    local fill = New("Frame",{
-        Size=UDim2.fromScale((default-min)/(max-min),1),
-        BackgroundColor3=T.Accent,
-    }, trackWrap)
-    Corner(6, fill)
+function Toggle:Set(v)   self._apply(v) end
+function Toggle:Get()    return self._state end
 
-    -- Grab handle
-    local grab = New("Frame",{
-        Size=UDim2.fromOffset(11,11),
-        AnchorPoint=Vector2.new(0.5,0.5),
-        Position=UDim2.new((default-min)/(max-min),0,0.5,0),
-        BackgroundColor3=Color3.fromRGB(18,18,21),
-    }, trackWrap)
-    Corner(6, grab)
-    New("Frame",{
-        Size=UDim2.fromOffset(7,7),
-        AnchorPoint=Vector2.new(0.5,0.5),
-        Position=UDim2.fromScale(0.5,0.5),
-        BackgroundColor3=T.Accent,
-    }, grab)
-    Corner(4, grab:FindFirstChildOfClass("Frame"))
+-- ═══════════════════════════════════════════════════════════════════════════
+--  SLIDER widget
+-- ═══════════════════════════════════════════════════════════════════════════
+local Slider = setmetatable({},{__index=Widget})
+Slider.__index = Slider
 
-    local popup = BuildKeybindPopup(wrap, bindData, false)
-    popup.Position = UDim2.fromOffset(0, 40)
-    self:_attachPopup(trackWrap, popup)
+function Slider.new(section, data)
+    local self    = setmetatable({}, Slider)
+    self._sec     = section
+    self._text    = data.text or ""
+    self._flag    = data.flag
+    self._cb      = data.callback or function() end
+    self._min     = data.min or 0
+    self._max     = data.max or 100
+    self._inc     = data.increment or 1
+    self._value   = math.clamp(data.default or self._min, self._min, self._max)
+    self._drag    = false
+    self._bind    = {key=Enum.KeyCode.Unknown, mode="Hold"}
+    self._h       = 36
+    self._draws   = {}
+
+    local T = Theme
+    local z = 30
+    local pos = Vector2.new(0,0)
+    local w   = section._w - 16
+
+    -- label row
+    local nameTxt = Draw("Text",{Text=self._text, Color=T.TextLabel, Font=2, Size=13, ZIndex=z, Outline=true, Position=pos})
+    -- value badge
+    local valBg   = Draw("Square",{Color=Color3.fromRGB(17,17,20), Size=Vector2.new(40,16), Position=pos, ZIndex=z})
+    local valBdr  = Draw("Square",{Color=T.BdrSection, Size=Vector2.new(42,18), Position=pos, ZIndex=z-1, Filled=false})
+    local valTxt  = Draw("Text",{Text=tostring(self._value), Color=T.TextPrimary, Font=2, Size=11, ZIndex=z+1, Outline=true, Position=pos})
+    -- track
+    local track   = Draw("Square",{Color=T.TrackBg, Size=Vector2.new(w,12), Position=pos, ZIndex=z})
+    local fill    = Draw("Square",{Color=T.Accent,  Size=Vector2.new(0,12), Position=pos, ZIndex=z+1})
+    -- grab
+    local grab    = Draw("Square",{Color=Color3.fromRGB(18,18,21), Size=Vector2.new(11,11), Position=pos, ZIndex=z+2})
+    local grabInner=Draw("Square",{Color=T.Accent,  Size=Vector2.new(7,7), Position=pos, ZIndex=z+3})
+
+    self._draws = {nameTxt=nameTxt, valBg=valBg, valBdr=valBdr, valTxt=valTxt,
+                   track=track, fill=fill, grab=grab, grabInner=grabInner}
+    self._allD  = {nameTxt,valBg,valBdr,valTxt,track,fill,grab,grabInner}
+    self._trackW = w
+    self._trackPos= pos  -- updated in _moveTo
 
     local function setValue(v)
-        v = math.clamp(math.round(v / increment) * increment, min, max)
-        value = v
-        local pct = (v - min) / (max - min)
-        fill.Size = UDim2.fromScale(pct, 1)
-        grab.Position = UDim2.new(pct, 0, 0.5, 0)
-        valLbl.Text = tostring(v)
-        if flag then Ember.Flags[flag] = v end
-        pcall(callback, v)
+        v = math.clamp(math.round(v / self._inc) * self._inc, self._min, self._max)
+        self._value = v
+        local pct = (v - self._min) / (self._max - self._min)
+        local fW  = math.floor(pct * self._trackW)
+        fill.Size  = Vector2.new(fW, 12)
+        local gx   = self._trackPos.X + fW - 5
+        local gy   = self._trackPos.Y - 0
+        grab.Position      = Vector2.new(gx, gy)
+        grabInner.Position = Vector2.new(gx+2, gy+2)
+        valTxt.Text = tostring(v)
+        if self._flag then Ember.Flags[self._flag] = v end
+        pcall(self._cb, v)
     end
-    setValue(default)
+    setValue(self._value)
+    self._set = setValue
 
-    local function onDrag()
-        local abs  = trackWrap.AbsolutePosition
-        local sz   = trackWrap.AbsoluteSize
-        local mp   = UIS:GetMouseLocation()
-        local pct  = math.clamp((mp.X - abs.X) / sz.X, 0, 1)
-        setValue(min + (max - min) * pct)
+    local function refresh()
+        local tp  = self._trackPos
+        local tw  = self._trackW
+        local mp  = MousePos()
+        local pct = math.clamp((mp.X - tp.X) / tw, 0, 1)
+        setValue(self._min + (self._max - self._min) * pct)
     end
 
-    trackWrap.MouseButton1Down:Connect(function() dragging = true; onDrag() end)
-    UIS.InputChanged:Connect(function(inp)
-        if dragging and inp.UserInputType == Enum.UserInputType.MouseMovement then onDrag() end
+    Conn(_mb1down, function(mp)
+        if not track.Visible then return end
+        if Inside(track.Position, track.Size) then
+            self._drag = true
+            refresh()
+        end
     end)
-    UIS.InputEnded:Connect(function(inp)
-        if inp.UserInputType == Enum.UserInputType.MouseButton1 then dragging = false end
+    Conn(_mb1up,   function() self._drag = false end)
+    Conn(_mousemov,function() if self._drag then refresh() end end)
+
+    -- Right-click on track → keybind popup
+    Conn(UIS.InputBegan, function(inp,gp)
+        if gp or not track.Visible then return end
+        if inp.UserInputType == Enum.UserInputType.MouseButton2 then
+            if Inside(track.Position, track.Size) then
+                _KbPopup.Open(self._bind, Vector2.new(track.Position.X + self._trackW, track.Position.Y))
+            end
+        end
     end)
 
-    -- Hover glow
-    trackWrap.MouseEnter:Connect(function() Tween(fill, 0.1, {BackgroundColor3=Color3.fromRGB(240,158,45)}) end)
-    trackWrap.MouseLeave:Connect(function() if not dragging then Tween(fill,0.1,{BackgroundColor3=T.Accent}) end end)
-
-    local obj = {_type="Slider"}
-    obj.Set = function(v) setValue(v) end
-    obj.Get = function()  return value end
-    return obj
+    table.insert(Ember._items, self)
+    if self._flag then Ember.Flags[self._flag] = self._value end
+    section:_addItem(self)
+    return self
 end
 
--- ── DROPDOWN ─────────────────────────────────────────────────────────────
-function Section:AddDropdown(name, items, default, callback, flag, multi)
-    callback = callback or function() end
-    multi    = multi or false
-    local selected = multi and {} or {default or (items[1] or "")}
-    local open = false
+function Slider:_moveTo(pos)
+    local d  = self._draws
+    local w  = self._trackW
+    d.nameTxt.Position = pos
+    d.valBg.Position   = Vector2.new(pos.X+w-40, pos.Y)
+    d.valBdr.Position  = Vector2.new(pos.X+w-41, pos.Y-1)
+    d.valTxt.Position  = Vector2.new(pos.X+w-38, pos.Y+2)
+    local ty = pos.Y + 18
+    d.track.Position   = Vector2.new(pos.X, ty)
+    self._trackPos     = Vector2.new(pos.X, ty)
+    -- recompute fill/grab
+    local pct = (self._value - self._min) / (self._max - self._min)
+    local fW  = math.floor(pct * w)
+    d.fill.Position  = Vector2.new(pos.X, ty)
+    d.fill.Size      = Vector2.new(fW, 12)
+    local gx = pos.X + fW - 5
+    d.grab.Position      = Vector2.new(gx, ty)
+    d.grabInner.Position = Vector2.new(gx+2, ty+2)
+end
 
-    local wrap = New("Frame",{
-        Size=UDim2.new(1,0,0,34),
-        BackgroundTransparency=1,
-        LayoutOrder=#self._layout:GetChildren(),
-        ClipsDescendants=false,
-    }, self._content)
+function Slider:_shiftAll(dx,dy)
+    for _,d in ipairs(self._allD) do
+        d.Position = Vector2.new(d.Position.X+dx, d.Position.Y+dy)
+    end
+    self._trackPos = Vector2.new(self._trackPos.X+dx, self._trackPos.Y+dy)
+end
 
-    New("TextLabel",{
-        Text=name, Size=UDim2.new(1,0,0,14),
-        Font=T.Font, TextSize=T.FontSize,
-        TextColor3=T.TextLabel, BackgroundTransparency=1,
-        TextXAlignment=Enum.TextXAlignment.Left,
-    }, wrap)
+function Slider:_setVisible(v)
+    for _,d in ipairs(self._allD) do d.Visible = v end
+end
 
-    local btn = New("TextButton",{
-        Size=UDim2.new(1,0,0,20),
-        Position=UDim2.fromOffset(0,15),
-        BackgroundColor3=T.ItemBg,
-        AutoButtonColor=false, Text="",
-        ZIndex=5,
-    }, wrap)
-    Corner(6, btn)
-    Stroke(1, T.ItemBorder, btn)
+function Slider:_tick() end
 
-    local selLbl = New("TextLabel",{
-        Size=UDim2.new(1,-20,1,0), Position=UDim2.fromOffset(8,0),
-        Font=T.Font, TextSize=T.FontSize,
-        TextColor3=T.Text, BackgroundTransparency=1,
-        TextXAlignment=Enum.TextXAlignment.Left,
-        ZIndex=6,
-    }, btn)
+function Slider:Set(v) self._set(v) end
+function Slider:Get()  return self._value end
 
-    local arrow = New("TextLabel",{
-        Text="▸", Size=UDim2.fromOffset(14,14),
-        Position=UDim2.new(1,-16,0.5,-7),
-        Font=T.Font, TextSize=12,
-        TextColor3=T.TextDim, BackgroundTransparency=1,
-        ZIndex=6,
-    }, btn)
+-- ═══════════════════════════════════════════════════════════════════════════
+--  BUTTON widget
+-- ═══════════════════════════════════════════════════════════════════════════
+local Button = setmetatable({},{__index=Widget})
+Button.__index = Button
 
-    -- Dropdown list frame
-    local list = New("ScrollingFrame",{
-        Size=UDim2.new(1,0,0,0),
-        Position=UDim2.fromOffset(0,22),
-        BackgroundColor3=Color3.fromRGB(16,16,19),
-        BorderSizePixel=0,
-        ScrollBarThickness=3,
-        ScrollingDirection=Enum.ScrollingDirection.Y,
-        Visible=false,
-        ZIndex=30,
-        ClipsDescendants=true,
-    }, btn)
-    Corner(6, list)
-    Stroke(1, T.ItemBorder, list)
-    New("UIListLayout",{SortOrder=Enum.SortOrder.LayoutOrder},list)
-    New("UIPadding",{PaddingTop=UDim.new(0,3),PaddingBottom=UDim.new(0,3)},list)
+function Button.new(section, data)
+    local self   = setmetatable({}, Button)
+    self._sec    = section
+    self._text   = data.text or "Button"
+    self._cb     = data.callback or function() end
+    self._h      = 22
+    self._draws  = {}
+
+    local T = Theme
+    local z = 30
+    local pos = Vector2.new(0,0)
+    local w   = section._w - 16
+
+    local bg  = Draw("Square",{Color=T.ItemBg,  Size=Vector2.new(w,22), Position=pos, ZIndex=z})
+    local bdr = Draw("Square",{Color=T.BdrItem, Size=Vector2.new(w+2,24), Position=pos, ZIndex=z-1, Filled=false})
+    local txt = Draw("Text",{Text=self._text, Color=T.TextDim, Font=2, Size=13, ZIndex=z+1, Outline=true, Position=pos, Center=true})
+
+    self._draws = {bg=bg, bdr=bdr, txt=txt}
+    self._allD  = {bg, bdr, txt}
+    self._w     = w
+
+    Conn(_mb1down, function(mp)
+        if not bg.Visible then return end
+        if Inside(bg.Position, bg.Size) then
+            bg.Color  = T.Accent
+            txt.Color = Color3.fromRGB(12,12,14)
+        end
+    end)
+    Conn(_mb1up, function(mp)
+        if not bg.Visible then return end
+        if Inside(bg.Position, bg.Size) then
+            bg.Color  = T.ItemBgHov
+            txt.Color = T.TextPrimary
+            pcall(self._cb)
+            task.delay(0.12, function()
+                bg.Color  = T.ItemBg
+                txt.Color = T.TextDim
+            end)
+        else
+            bg.Color  = T.ItemBg
+            txt.Color = T.TextDim
+        end
+    end)
+
+    -- Hover effect via heartbeat is too expensive; use mousemove
+    Conn(_mousemov, function(mp)
+        if not bg.Visible then return end
+        local hov = Inside(bg.Position, bg.Size)
+        if hov and not _mb1held then
+            bg.Color  = T.ItemBgHov
+            txt.Color = T.TextPrimary
+            bdr.Color = T.Accent
+        elseif not _mb1held then
+            bg.Color  = T.ItemBg
+            txt.Color = T.TextDim
+            bdr.Color = T.BdrItem
+        end
+    end)
+
+    section:_addItem(self)
+    return self
+end
+
+function Button:_moveTo(pos)
+    local d = self._draws
+    d.bg.Position  = pos
+    d.bdr.Position = Vector2.new(pos.X-1, pos.Y-1)
+    d.txt.Position = Vector2.new(pos.X + self._w/2, pos.Y+4)
+end
+
+function Button:_shiftAll(dx,dy)
+    for _,d in ipairs(self._allD) do
+        d.Position = Vector2.new(d.Position.X+dx, d.Position.Y+dy)
+    end
+end
+
+function Button:_setVisible(v)
+    for _,d in ipairs(self._allD) do d.Visible = v end
+end
+
+function Button:_tick() end
+function Button:SetText(t) self._draws.txt.Text = t end
+
+-- ═══════════════════════════════════════════════════════════════════════════
+--  DROPDOWN widget
+-- ═══════════════════════════════════════════════════════════════════════════
+local Dropdown = setmetatable({},{__index=Widget})
+Dropdown.__index = Dropdown
+
+function Dropdown.new(section, data)
+    local self    = setmetatable({}, Dropdown)
+    self._sec     = section
+    self._text    = data.text or ""
+    self._flag    = data.flag
+    self._cb      = data.callback or function() end
+    self._multi   = data.multi or false
+    self._values  = data.values or {}
+    self._sel     = self._multi and {} or (data.default or self._values[1] or "")
+    self._open    = false
+    self._h       = 36
+    self._draws   = {}
+
+    local T = Theme
+    local z = 30
+    local pos = Vector2.new(0,0)
+    local w   = section._w - 16
+
+    -- label
+    local nameTxt  = Draw("Text",{Text=self._text, Color=T.TextLabel, Font=2, Size=13, ZIndex=z, Outline=true, Position=pos})
+    -- main box
+    local mainBg   = Draw("Square",{Color=T.ItemBg, Size=Vector2.new(w,20), Position=pos, ZIndex=z})
+    local mainBdr  = Draw("Square",{Color=T.BdrItem, Size=Vector2.new(w+2,22), Position=pos, ZIndex=z-1, Filled=false})
+    -- selected text
+    local selTxt   = Draw("Text",{Text="", Color=T.TextPrimary, Font=2, Size=13, ZIndex=z+1, Outline=true, Position=pos})
+    -- arrow
+    local arrow    = Draw("Text",{Text="▸", Color=T.TextDim, Font=2, Size=12, ZIndex=z+1, Outline=true, Position=pos})
+
+    -- Dropdown list panel (ZIndex higher so it overlays other widgets)
+    local listBg   = Draw("Square",{Color=T.DropBg, Size=Vector2.new(w,0), Position=pos, ZIndex=90, Visible=false})
+    local listBdr  = Draw("Square",{Color=T.BdrItem, Size=Vector2.new(w+2,2), Position=pos, ZIndex=89, Filled=false, Visible=false})
+
+    self._draws    = {nameTxt=nameTxt, mainBg=mainBg, mainBdr=mainBdr, selTxt=selTxt,
+                      arrow=arrow, listBg=listBg, listBdr=listBdr}
+    self._allD     = {nameTxt,mainBg,mainBdr,selTxt,arrow}
+    self._listD    = {listBg,listBdr}
+    self._w        = w
+    self._rowDraws = {}   -- per-item: {bg, txt}
 
     local function getText()
-        if #selected == 0 then return "" end
-        local t = table.concat(selected,", ")
-        return #t > 22 and t:sub(1,20)..".." or t
+        if self._multi then
+            if #self._sel == 0 then return "" end
+            local t = table.concat(self._sel,", ")
+            return #t>22 and t:sub(1,20)..".." or t
+        end
+        return tostring(self._sel)
     end
 
-    local function setSelected(v)
-        if multi then
-            local found = false
-            for i,s in ipairs(selected) do
-                if s == v then table.remove(selected,i); found=true; break end
+    local function updateSel(v)
+        if self._multi then
+            local found=false
+            for i,s in ipairs(self._sel) do
+                if s==v then table.remove(self._sel,i); found=true; break end
             end
-            if not found then table.insert(selected, v) end
+            if not found then table.insert(self._sel,v) end
+            self._sel = self._sel
         else
-            selected = {v}
+            self._sel = v
         end
-        selLbl.Text = getText()
-        if flag then Ember.Flags[flag] = multi and selected or selected[1] end
-        pcall(callback, multi and selected or selected[1])
-        -- update item highlights
-        for _, child in ipairs(list:GetChildren()) do
-            if child:IsA("TextButton") then
-                local isSel = false
-                for _,s in ipairs(selected) do if s==child.Text or " "..s==child.Text then isSel=true end end
-                child.TextColor3 = isSel and T.Accent or T.TextDim
-                child.BackgroundColor3 = isSel and Color3.fromRGB(64,40,14) or Color3.fromRGB(22,22,25)
-            end
+        selTxt.Text = getText()
+        if self._flag then
+            Ember.Flags[self._flag] = self._multi and self._sel or self._sel
+        end
+        pcall(self._cb, self._multi and self._sel or self._sel)
+        -- update row highlights
+        for i,rd in ipairs(self._rowDraws) do
+            local isSel = self._multi and (function()
+                for _,s in ipairs(self._sel) do if s==self._values[i] then return true end end
+            end)() or self._sel == self._values[i]
+            rd.bg.Color  = isSel and Color3.fromRGB(64,40,14) or Color3.fromRGB(22,22,25)
+            rd.txt.Color = isSel and T.Accent or T.TextDim
         end
     end
+    self._updateSel = updateSel
+    selTxt.Text = getText()
 
-    selLbl.Text = getText()
-
-    for _, item in ipairs(items) do
-        local itemBtn = New("TextButton",{
-            Text=item, Size=UDim2.new(1,0,0,20),
-            Font=T.Font, TextSize=T.FontSize,
-            BackgroundColor3=Color3.fromRGB(22,22,25),
-            TextColor3=T.TextDim, AutoButtonColor=false,
-            TextXAlignment=Enum.TextXAlignment.Left,
-            ZIndex=31,
-        }, list)
-        New("UIPadding",{PaddingLeft=UDim.new(0,8)},itemBtn)
-        -- highlight if default
-        for _,s in ipairs(selected) do
-            if s==item then
-                itemBtn.TextColor3=T.Accent
-                itemBtn.BackgroundColor3=Color3.fromRGB(64,40,14)
-            end
+    local function openList()
+        self._open = true
+        arrow.Text = "▾"
+        local lh = math.min(#self._values * 20 + 6, 120)
+        listBg.Size  = Vector2.new(w, lh)
+        listBdr.Size = Vector2.new(w+2, lh+2)
+        listBg.Visible  = true
+        listBdr.Visible = true
+        -- show row draws
+        for _,rd in ipairs(self._rowDraws) do
+            rd.bg.Visible  = true
+            rd.txt.Visible = true
         end
-        itemBtn.MouseButton1Click:Connect(function()
-            setSelected(item)
-            if not multi then
-                open=false; list.Visible=false
-                arrow.Text="▸"
-                wrap.Size=UDim2.new(1,0,0,34)
-            end
-        end)
-        itemBtn.MouseEnter:Connect(function() if itemBtn.BackgroundColor3~=Color3.fromRGB(64,40,14) then itemBtn.BackgroundColor3=Color3.fromRGB(30,30,33) end end)
-        itemBtn.MouseLeave:Connect(function()
-            local isSel=false; for _,s in ipairs(selected) do if s==item then isSel=true end end
-            itemBtn.BackgroundColor3 = isSel and Color3.fromRGB(64,40,14) or Color3.fromRGB(22,22,25)
-        end)
+        -- resize section
+        self._h = 36 + lh + 4
+        self._sec:_reflow()
+        if self._sec._col then self._sec._col:_reflow() end
     end
 
-    local function updateListHeight()
-        local h = math.min(#items * 20 + 6, 120)
-        list.Size = UDim2.new(1,0,0,h)
-        list.CanvasSize = UDim2.fromOffset(0, #items*20+6)
-        wrap.Size = UDim2.new(1,0,0, open and 34+h+4 or 34)
+    local function closeList()
+        self._open = false
+        arrow.Text = "▸"
+        listBg.Visible  = false
+        listBdr.Visible = false
+        for _,rd in ipairs(self._rowDraws) do
+            rd.bg.Visible  = false
+            rd.txt.Visible = false
+        end
+        self._h = 36
+        self._sec:_reflow()
+        if self._sec._col then self._sec._col:_reflow() end
     end
+    self._closeList = closeList
 
-    btn.MouseButton1Click:Connect(function()
-        open = not open
-        list.Visible = open
-        arrow.Text = open and "▾" or "▸"
-        updateListHeight()
-    end)
-
-    local obj = {_type="Dropdown"}
-    obj.Set = function(v) setSelected(v) end
-    obj.Get = function()  return multi and selected or selected[1] end
-    obj.Add = function(v)
-        table.insert(items,v)
-        local itemBtn = New("TextButton",{
-            Text=v, Size=UDim2.new(1,0,0,20),
-            Font=T.Font, TextSize=T.FontSize,
-            BackgroundColor3=Color3.fromRGB(22,22,25),
-            TextColor3=T.TextDim, AutoButtonColor=false,
-            TextXAlignment=Enum.TextXAlignment.Left, ZIndex=31,
-        }, list)
-        New("UIPadding",{PaddingLeft=UDim.new(0,8)},itemBtn)
-        itemBtn.MouseButton1Click:Connect(function()
-            setSelected(v)
-            if not multi then open=false;list.Visible=false;arrow.Text="▸";wrap.Size=UDim2.new(1,0,0,34) end
-        end)
-    end
-    return obj
-end
-
--- ── KEYBIND ───────────────────────────────────────────────────────────────
-function Section:AddKeybind(name, default, onNewKey, onFire, flag)
-    onFire   = onFire or function() end
-    onNewKey = onNewKey or function() end
-    local bindData = {key=default or Enum.KeyCode.Unknown, mode="Toggle"}
-    local capturing = false
-
-    local row = New("Frame",{
-        Size=UDim2.new(1,0,0,22),
-        BackgroundTransparency=1,
-        LayoutOrder=#self._layout:GetChildren(),
-    }, self._content)
-
-    New("TextLabel",{
-        Text=name, Size=UDim2.new(1,-70,1,0),
-        Font=T.Font, TextSize=T.FontSize,
-        TextColor3=T.TextLabel, BackgroundTransparency=1,
-        TextXAlignment=Enum.TextXAlignment.Left,
-    }, row)
-
-    local kbBtn = New("TextButton",{
-        Text = "[" .. VkStr(bindData.key) .. "]",
-        Size = UDim2.fromOffset(65,20),
-        Position = UDim2.new(1,-65,0,1),
-        Font = T.Font, TextSize = 12,
-        BackgroundColor3 = T.ItemBg,
-        TextColor3 = T.TextDim,
-        AutoButtonColor = false,
-    }, row)
-    Corner(5, kbBtn)
-    Stroke(1, T.ItemBorder, kbBtn)
-
-    local popup = BuildKeybindPopup(row, bindData, false)
-    popup.Position = UDim2.new(1,-160,1,4)
-    self:_attachPopup(kbBtn, popup)
-
-    -- Clicking badge enters capture
-    kbBtn.MouseButton1Click:Connect(function()
-        if capturing then return end
-        capturing = true
-        kbBtn.Text = "[...]"
-        kbBtn.TextColor3 = T.Accent
-        local c; c = UIS.InputBegan:Connect(function(inp, gp)
-            if gp then return end
-            if inp.UserInputType == Enum.UserInputType.Keyboard then
-                bindData.key = inp.KeyCode
-                kbBtn.Text   = "[" .. VkStr(inp.KeyCode) .. "]"
-                kbBtn.TextColor3 = T.TextDim
-                pcall(onNewKey, inp.KeyCode)
-            else
-                bindData.key = Enum.KeyCode.Unknown
-                kbBtn.Text   = "[None]"
-                kbBtn.TextColor3 = T.TextDim
-            end
-            capturing = false
-            c:Disconnect()
-        end)
-    end)
-
-    -- Update badge when popup changes key
-    RunService.Heartbeat:Connect(function()
-        if not capturing then
-            local txt = "[" .. VkStr(bindData.key) .. "]"
-            if kbBtn.Text ~= txt and kbBtn.Text ~= "[...]" then
-                kbBtn.Text = txt
-            end
+    Conn(_mb1down, function(mp)
+        if not mainBg.Visible then return end
+        if Inside(mainBg.Position, mainBg.Size) then
+            if self._open then closeList() else openList() end
+            return
         end
-    end)
-
-    -- Runtime fire
-    UIS.InputBegan:Connect(function(inp, gp)
-        if gp or capturing then return end
-        if inp.UserInputType == Enum.UserInputType.Keyboard and inp.KeyCode == bindData.key then
-            pcall(onFire)
-        end
-    end)
-
-    if flag then Ember.Flags[flag] = bindData end
-
-    local obj = {_type="Keybind", _bind=bindData}
-    obj.Get = function() return bindData.key end
-    obj.Set = function(kc) bindData.key=kc; kbBtn.Text="["..VkStr(kc).."]" end
-    return obj
-end
-
--- ── COLORPICKER ───────────────────────────────────────────────────────────
-function Section:AddColorpicker(name, default, callback, flag)
-    default  = default or Color3.fromRGB(255,255,255)
-    callback = callback or function() end
-    local value = default
-    local h, s, v2 = Color3.toHSV(default)
-
-    local row = New("Frame",{
-        Size=UDim2.new(1,0,0,22),
-        BackgroundTransparency=1,
-        LayoutOrder=#self._layout:GetChildren(),
-    }, self._content)
-
-    New("TextLabel",{
-        Text=name, Size=UDim2.new(1,-26,1,0),
-        Font=T.Font, TextSize=T.FontSize,
-        TextColor3=T.TextLabel, BackgroundTransparency=1,
-        TextXAlignment=Enum.TextXAlignment.Left,
-    }, row)
-
-    -- Color swatch (shows current color)
-    local swatch = New("Frame",{
-        Size=UDim2.fromOffset(20,14),
-        Position=UDim2.new(1,-22,0,4),
-        BackgroundColor3=default,
-    }, row)
-    Corner(4, swatch)
-    Stroke(1, Color3.fromRGB(60,60,66), swatch)
-
-    -- Picker popup panel
-    local panel = New("Frame",{
-        Size=UDim2.fromOffset(190,210),
-        Position=UDim2.fromOffset(-170, 24),
-        BackgroundColor3=Color3.fromRGB(17,17,20),
-        Visible=false, ZIndex=60, ClipsDescendants=false,
-    }, swatch)
-    Corner(8, panel)
-    Stroke(1, Color3.fromRGB(44,44,50), panel)
-
-    -- SV square (saturation/value)
-    local svFrame = New("ImageLabel",{
-        Size=UDim2.fromOffset(176,130),
-        Position=UDim2.fromOffset(7,7),
-        BackgroundColor3=Color3.fromHSV(h,1,1),
-        Image="rbxassetid://4155801252",  -- black→white / transparent→black gradient
-        ZIndex=61,
-    }, panel)
-    Corner(4, svFrame)
-
-    local svHandle = New("Frame",{
-        Size=UDim2.fromOffset(8,8),
-        AnchorPoint=Vector2.new(0.5,0.5),
-        BackgroundColor3=Color3.fromRGB(255,255,255),
-        ZIndex=62,
-    }, svFrame)
-    Corner(4, svHandle)
-    Stroke(1, Color3.fromRGB(0,0,0), svHandle)
-
-    -- Hue bar
-    local hueBar = New("ImageLabel",{
-        Size=UDim2.fromOffset(176,12),
-        Position=UDim2.fromOffset(7,144),
-        Image="rbxassetid://3620524031",  -- hue rainbow bar
-        ZIndex=61,
-    }, panel)
-    Corner(6, hueBar)
-
-    local hueHandle = New("Frame",{
-        Size=UDim2.fromOffset(6,12),
-        AnchorPoint=Vector2.new(0.5,0.5),
-        BackgroundColor3=Color3.fromRGB(255,255,255),
-        ZIndex=62,
-    }, hueBar)
-    Corner(3, hueHandle)
-    Stroke(1, Color3.fromRGB(0,0,0), hueHandle)
-
-    -- Hex input
-    local hexBox = New("TextBox",{
-        Size=UDim2.fromOffset(176,20),
-        Position=UDim2.fromOffset(7,162),
-        BackgroundColor3=Color3.fromRGB(22,22,27),
-        Font=T.Font, TextSize=12,
-        TextColor3=T.Text,
-        ClearTextOnFocus=false,
-        Text=string.format("#%02X%02X%02X", math.floor(default.R*255), math.floor(default.G*255), math.floor(default.B*255)),
-        ZIndex=62,
-    }, panel)
-    Corner(5, hexBox)
-    Stroke(1, Color3.fromRGB(36,36,42), hexBox)
-
-    local function updateColor()
-        value = Color3.fromHSV(h, s, v2)
-        swatch.BackgroundColor3 = value
-        svFrame.BackgroundColor3 = Color3.fromHSV(h,1,1)
-        hexBox.Text = string.format("#%02X%02X%02X", math.floor(value.R*255), math.floor(value.G*255), math.floor(value.B*255))
-        -- move handles
-        svHandle.Position = UDim2.new(s, 0, 1-v2, 0)
-        hueHandle.Position = UDim2.new(h, 0, 0.5, 0)
-        if flag then Ember.Flags[flag] = value end
-        pcall(callback, value)
-    end
-    updateColor()
-
-    -- SV drag
-    local svDrag = false
-    svFrame.InputBegan:Connect(function(inp)
-        if inp.UserInputType == Enum.UserInputType.MouseButton1 then
-            svDrag=true
-            local abs=svFrame.AbsolutePosition; local sz=svFrame.AbsoluteSize
-            local mp=UIS:GetMouseLocation()
-            s  = math.clamp((mp.X-abs.X)/sz.X,0,1)
-            v2 = 1-math.clamp((mp.Y-abs.Y)/sz.Y,0,1)
-            updateColor()
-        end
-    end)
-    UIS.InputChanged:Connect(function(inp)
-        if svDrag and inp.UserInputType==Enum.UserInputType.MouseMovement then
-            local abs=svFrame.AbsolutePosition; local sz=svFrame.AbsoluteSize
-            local mp=UIS:GetMouseLocation()
-            s  = math.clamp((mp.X-abs.X)/sz.X,0,1)
-            v2 = 1-math.clamp((mp.Y-abs.Y)/sz.Y,0,1)
-            updateColor()
-        end
-        if hueDrag and inp.UserInputType==Enum.UserInputType.MouseMovement then
-            local abs=hueBar.AbsolutePosition; local sz=hueBar.AbsoluteSize
-            local mp=UIS:GetMouseLocation()
-            h = math.clamp((mp.X-abs.X)/sz.X,0,1)
-            updateColor()
-        end
-    end)
-    UIS.InputEnded:Connect(function(inp)
-        if inp.UserInputType==Enum.UserInputType.MouseButton1 then
-            svDrag=false; hueDrag=false
-        end
-    end)
-
-    -- Hue drag
-    hueDrag = false
-    hueBar.InputBegan:Connect(function(inp)
-        if inp.UserInputType==Enum.UserInputType.MouseButton1 then
-            hueDrag=true
-            local abs=hueBar.AbsolutePosition; local sz=hueBar.AbsoluteSize
-            local mp=UIS:GetMouseLocation()
-            h = math.clamp((mp.X-abs.X)/sz.X,0,1)
-            updateColor()
-        end
-    end)
-
-    -- Hex input
-    hexBox.FocusLost:Connect(function()
-        local hex=hexBox.Text:gsub("#","")
-        if #hex==6 then
-            local r=tonumber(hex:sub(1,2),16)
-            local g=tonumber(hex:sub(3,4),16)
-            local b=tonumber(hex:sub(5,6),16)
-            if r and g and b then
-                local nh,ns,nv=Color3.fromRGB(r,g,b):ToHSV()
-                h,s,v2=nh,ns,nv; updateColor()
-            end
-        end
-    end)
-
-    -- Toggle picker
-    swatch.InputBegan:Connect(function(inp)
-        if inp.UserInputType==Enum.UserInputType.MouseButton1 then
-            panel.Visible=not panel.Visible
-        end
-    end)
-    UIS.InputBegan:Connect(function(inp)
-        if inp.UserInputType==Enum.UserInputType.MouseButton1 and panel.Visible then
-            task.defer(function()
-                local mp=UIS:GetMouseLocation()
-                local ap=panel.AbsolutePosition; local as=panel.AbsoluteSize
-                if mp.X<ap.X or mp.X>ap.X+as.X or mp.Y<ap.Y or mp.Y>ap.Y+as.Y then
-                    panel.Visible=false
+        if self._open then
+            -- check rows
+            for i,rd in ipairs(self._rowDraws) do
+                if Inside(rd.bg.Position, rd.bg.Size) then
+                    updateSel(self._values[i])
+                    if not self._multi then closeList() end
+                    return
                 end
-            end)
+            end
+            -- clicked outside list → close
+            if not Inside(listBg.Position, listBg.Size) then
+                closeList()
+            end
         end
     end)
 
-    local obj={_type="Colorpicker"}
-    obj.Set = function(c) value=c; local nh,ns,nv=c:ToHSV(); h,s,v2=nh,ns,nv; updateColor() end
-    obj.Get = function() return value end
-    return obj
+    -- Build item rows
+    for i,v in ipairs(self._values) do
+        local ry   = 0  -- set in _layoutList
+        local rbg  = Draw("Square",{Color=Color3.fromRGB(22,22,25), Size=Vector2.new(w,20), Position=pos, ZIndex=91, Visible=false})
+        local rtxt = Draw("Text",{Text=v, Color=T.TextDim, Font=2, Size=13, ZIndex=92, Visible=false, Outline=true, Position=pos})
+        table.insert(self._rowDraws, {bg=rbg, txt=rtxt, val=v})
+        table.insert(self._listD, rbg)
+        table.insert(self._listD, rtxt)
+    end
+
+    if self._flag then Ember.Flags[self._flag] = self._multi and self._sel or self._sel end
+    section:_addItem(self)
+    return self
 end
 
--- ── BUTTON ────────────────────────────────────────────────────────────────
-function Section:AddButton(name, callback)
-    callback = callback or function() end
-
-    local btn = New("TextButton",{
-        Text=name, Size=UDim2.new(1,0,0,22),
-        Font=T.Font, TextSize=T.FontSize,
-        BackgroundColor3=T.ItemBg,
-        TextColor3=T.TextDim,
-        AutoButtonColor=false,
-        LayoutOrder=#self._layout:GetChildren(),
-    }, self._content)
-    Corner(6, btn)
-    Stroke(1, T.ItemBorder, btn)
-
-    btn.MouseEnter:Connect(function()
-        Tween(btn, 0.12, {BackgroundColor3=T.ItemBgHover, TextColor3=T.Text})
-        local s=btn:FindFirstChildOfClass("UIStroke"); if s then s.Color=T.Accent end
-    end)
-    btn.MouseLeave:Connect(function()
-        Tween(btn, 0.12, {BackgroundColor3=T.ItemBg, TextColor3=T.TextDim})
-        local s=btn:FindFirstChildOfClass("UIStroke"); if s then s.Color=T.ItemBorder end
-    end)
-    btn.MouseButton1Down:Connect(function()
-        Tween(btn, 0.07, {BackgroundColor3=T.Accent, TextColor3=Color3.fromRGB(12,12,14)})
-    end)
-    btn.MouseButton1Up:Connect(function()
-        Tween(btn, 0.12, {BackgroundColor3=T.ItemBgHover, TextColor3=T.Text})
-        pcall(callback)
-    end)
-
-    local obj={_type="Button"}
-    obj.SetText = function(t) btn.Text=t end
-    return obj
-end
-
--- ── TEXTBOX ───────────────────────────────────────────────────────────────
-function Section:AddTextbox(name, placeholder, callback, flag)
-    callback = callback or function() end
-    local value = ""
-
-    local wrap = New("Frame",{
-        Size=UDim2.new(1,0,0,34), BackgroundTransparency=1,
-        LayoutOrder=#self._layout:GetChildren(),
-    }, self._content)
-    New("TextLabel",{
-        Text=name, Size=UDim2.new(1,0,0,14),
-        Font=T.Font, TextSize=T.FontSize,
-        TextColor3=T.TextLabel, BackgroundTransparency=1,
-        TextXAlignment=Enum.TextXAlignment.Left,
-    }, wrap)
-
-    local box = New("TextBox",{
-        PlaceholderText=placeholder or "",
-        PlaceholderColor3=Color3.fromRGB(85,85,90),
-        Text="",
-        Size=UDim2.new(1,0,0,18),
-        Position=UDim2.fromOffset(0,15),
-        BackgroundColor3=Color3.fromRGB(14,14,17),
-        Font=T.Font, TextSize=T.FontSize,
-        TextColor3=T.Text,
-        ClearTextOnFocus=false,
-        TextXAlignment=Enum.TextXAlignment.Left,
-    }, wrap)
-    Corner(6, box)
-    Stroke(1, Color3.fromRGB(36,36,42), box)
-    New("UIPadding",{PaddingLeft=UDim.new(0,7)},box)
-
-    box.Focused:Connect(function()
-        local s=box:FindFirstChildOfClass("UIStroke"); if s then s.Color=T.Accent end
-    end)
-    box.FocusLost:Connect(function(enter)
-        local s=box:FindFirstChildOfClass("UIStroke"); if s then s.Color=Color3.fromRGB(36,36,42) end
-        value=box.Text
-        if flag then Ember.Flags[flag]=value end
-        pcall(callback, value)
-    end)
-
-    local obj={_type="Textbox"}
-    obj.Set = function(t) value=t; box.Text=t end
-    obj.Get = function()  return value end
-    return obj
-end
-
--- ── LABEL ─────────────────────────────────────────────────────────────────
-function Section:AddLabel(text)
-    local lbl = New("TextLabel",{
-        Text=text, Size=UDim2.new(1,0,0,16),
-        Font=T.Font, TextSize=T.FontSize,
-        TextColor3=T.TextDim, BackgroundTransparency=1,
-        TextXAlignment=Enum.TextXAlignment.Left,
-        LayoutOrder=#self._layout:GetChildren(),
-    }, self._content)
-    local obj={_type="Label"}
-    obj.Set = function(t) lbl.Text=t end
-    obj.Get = function()  return lbl.Text end
-    return obj
-end
-
--- ── SEPARATOR ─────────────────────────────────────────────────────────────
-function Section:AddSeparator(text)
-    local wrap = New("Frame",{
-        Size=UDim2.new(1,0,0,14), BackgroundTransparency=1,
-        LayoutOrder=#self._layout:GetChildren(),
-    }, self._content)
-    New("Frame",{
-        Size=UDim2.new(1,0,0,1), Position=UDim2.fromOffset(0,6),
-        BackgroundColor3=Color3.fromRGB(42,42,48),
-    }, wrap)
-    if text and text~="" then
-        local mid = New("TextLabel",{
-            Text=text, AutomaticSize=Enum.AutomaticSize.X,
-            Size=UDim2.fromOffset(0,14),
-            AnchorPoint=Vector2.new(0.5,0),
-            Position=UDim2.new(0.5,0,0,0),
-            Font=T.Font, TextSize=11,
-            TextColor3=T.TextDim,
-            BackgroundColor3=T.SectionBg,
-        }, wrap)
-        New("UIPadding",{PaddingLeft=UDim.new(0,6),PaddingRight=UDim.new(0,6)},mid)
+function Dropdown:_moveTo(pos)
+    local d = self._draws
+    d.nameTxt.Position = pos
+    local by = pos.Y + 16
+    d.mainBg.Position  = Vector2.new(pos.X, by)
+    d.mainBdr.Position = Vector2.new(pos.X-1, by-1)
+    d.selTxt.Position  = Vector2.new(pos.X+8, by+3)
+    d.arrow.Position   = Vector2.new(pos.X + self._w - 14, by+3)
+    -- list
+    local ly = by + 22
+    d.listBg.Position  = Vector2.new(pos.X, ly)
+    d.listBdr.Position = Vector2.new(pos.X-1, ly-1)
+    -- rows
+    local ry = ly + 3
+    for _,rd in ipairs(self._rowDraws) do
+        rd.bg.Position  = Vector2.new(pos.X, ry)
+        rd.txt.Position = Vector2.new(pos.X+8, ry+3)
+        ry = ry + 20
     end
 end
 
--- ══════════════════════════════════════════════════════════════════════════
---  COLUMN  (left or right half of a tab)
--- ══════════════════════════════════════════════════════════════════════════
+function Dropdown:_shiftAll(dx,dy)
+    for _,d in ipairs(self._allD) do
+        d.Position = Vector2.new(d.Position.X+dx, d.Position.Y+dy)
+    end
+    for _,d in ipairs(self._listD) do
+        d.Position = Vector2.new(d.Position.X+dx, d.Position.Y+dy)
+    end
+end
+
+function Dropdown:_setVisible(v)
+    for _,d in ipairs(self._allD) do d.Visible = v end
+    if not v and self._open then self._closeList() end
+end
+
+function Dropdown:_tick() end
+
+function Dropdown:Set(v)   self._updateSel(v) end
+function Dropdown:Get()    return self._multi and self._sel or self._sel end
+
+function Dropdown:AddValue(v)
+    table.insert(self._values, v)
+    local pos = self._draws.listBg.Position
+    local ry  = pos.Y + #self._rowDraws*20 + 3
+    local rbg = Draw("Square",{Color=Color3.fromRGB(22,22,25), Size=Vector2.new(self._w,20), Position=Vector2.new(pos.X,ry), ZIndex=91, Visible=self._open})
+    local rtxt= Draw("Text",{Text=v, Color=Theme.TextDim, Font=2, Size=13, ZIndex=92, Visible=self._open, Outline=true, Position=Vector2.new(pos.X+8,ry+3)})
+    table.insert(self._rowDraws,{bg=rbg,txt=rtxt,val=v})
+    table.insert(self._listD,rbg); table.insert(self._listD,rtxt)
+end
+
+-- ═══════════════════════════════════════════════════════════════════════════
+--  KEYBIND widget
+-- ═══════════════════════════════════════════════════════════════════════════
+local Keybind = setmetatable({},{__index=Widget})
+Keybind.__index = Keybind
+
+function Keybind.new(section, data)
+    local self   = setmetatable({}, Keybind)
+    self._sec    = section
+    self._text   = data.text or ""
+    self._flag   = data.flag
+    self._cb     = data.callback or function() end
+    self._newCb  = data.onNewKey or function() end
+    self._bind   = {key = data.default or Enum.KeyCode.Unknown, mode = "Toggle"}
+    self._cap    = false
+    self._h      = 22
+    self._draws  = {}
+
+    local T = Theme
+    local z = 30
+    local pos = Vector2.new(0,0)
+    local w   = section._w - 16
+
+    local nameTxt = Draw("Text",{Text=self._text, Color=T.TextLabel, Font=2, Size=13, ZIndex=z, Outline=true, Position=pos})
+    local badgeBg = Draw("Square",{Color=T.ItemBg, Size=Vector2.new(65,20), Position=pos, ZIndex=z})
+    local badgeBdr= Draw("Square",{Color=T.BdrItem, Size=Vector2.new(67,22), Position=pos, ZIndex=z-1, Filled=false})
+    local badgeTxt= Draw("Text",{Text="["..KeyName(self._bind.key).."]", Color=T.TextDim, Font=2, Size=12, ZIndex=z+1, Outline=true, Position=pos, Center=true})
+
+    self._draws = {nameTxt=nameTxt, badgeBg=badgeBg, badgeBdr=badgeBdr, badgeTxt=badgeTxt}
+    self._allD  = {nameTxt,badgeBg,badgeBdr,badgeTxt}
+    self._w     = w
+
+    -- Click badge → capture
+    Conn(_mb1down, function(mp)
+        if not badgeBg.Visible then return end
+        if Inside(badgeBg.Position, badgeBg.Size) then
+            if self._cap then return end
+            self._cap = true
+            badgeTxt.Text  = "[...]"
+            badgeTxt.Color = T.Accent
+        end
+    end)
+
+    Conn(UIS.InputBegan, function(inp,gp)
+        if gp or not badgeBg.Visible then return end
+        if self._cap then
+            if inp.UserInputType == Enum.UserInputType.Keyboard then
+                self._bind.key = inp.KeyCode
+                badgeTxt.Text  = "["..KeyName(inp.KeyCode).."]"
+            else
+                self._bind.key = Enum.KeyCode.Unknown
+                badgeTxt.Text  = "[None]"
+            end
+            badgeTxt.Color = T.TextDim
+            self._cap      = false
+            pcall(self._newCb, self._bind.key)
+        elseif not self._cap and inp.UserInputType == Enum.UserInputType.Keyboard and inp.KeyCode == self._bind.key and self._bind.key ~= Enum.KeyCode.Unknown then
+            pcall(self._cb)
+        end
+
+        -- Right-click → popup
+        if inp.UserInputType == Enum.UserInputType.MouseButton2 then
+            if Inside(badgeBg.Position, badgeBg.Size) then
+                _KbPopup.Open(self._bind, Vector2.new(badgeBg.Position.X + self._w, badgeBg.Position.Y))
+            end
+        end
+    end)
+
+    -- Keep badge text in sync with popup changes
+    Conn(RunService.Heartbeat, function()
+        if not self._cap and badgeBg.Visible then
+            local t = "["..KeyName(self._bind.key).."]"
+            if badgeTxt.Text ~= t and badgeTxt.Text ~= "[...]" then
+                badgeTxt.Text = t
+            end
+        end
+    end)
+
+    if self._flag then Ember.Flags[self._flag] = self._bind end
+    section:_addItem(self)
+    return self
+end
+
+function Keybind:_moveTo(pos)
+    local d = self._draws
+    d.nameTxt.Position  = pos
+    d.badgeBg.Position  = Vector2.new(pos.X + self._w - 65, pos.Y+1)
+    d.badgeBdr.Position = Vector2.new(pos.X + self._w - 66, pos.Y)
+    d.badgeTxt.Position = Vector2.new(pos.X + self._w - 32, pos.Y+4)
+end
+
+function Keybind:_shiftAll(dx,dy)
+    for _,d in ipairs(self._allD) do
+        d.Position = Vector2.new(d.Position.X+dx, d.Position.Y+dy)
+    end
+end
+
+function Keybind:_setVisible(v)
+    for _,d in ipairs(self._allD) do d.Visible = v end
+end
+
+function Keybind:_tick() end
+function Keybind:Get()  return self._bind.key end
+function Keybind:Set(kc) self._bind.key=kc end
+
+-- ═══════════════════════════════════════════════════════════════════════════
+--  COLORPICKER widget  (small swatch → opens inline panel)
+-- ═══════════════════════════════════════════════════════════════════════════
+local Colorpicker = setmetatable({},{__index=Widget})
+Colorpicker.__index = Colorpicker
+
+function Colorpicker.new(section, data)
+    local self   = setmetatable({}, Colorpicker)
+    self._sec    = section
+    self._text   = data.text or ""
+    self._flag   = data.flag
+    self._cb     = data.callback or function() end
+    self._color  = data.default or Color3.fromRGB(255,255,255)
+    self._open   = false
+    self._h      = 22
+    self._panelH = 190
+    self._draws  = {}
+
+    local T = Theme
+    local z = 30
+    local pos = Vector2.new(0,0)
+    local w   = section._w - 16
+
+    local nameTxt  = Draw("Text",{Text=self._text, Color=T.TextLabel, Font=2, Size=13, ZIndex=z, Outline=true, Position=pos})
+    local swatch   = Draw("Square",{Color=self._color, Size=Vector2.new(20,14), Position=pos, ZIndex=z+1})
+    local swBdr    = Draw("Square",{Color=Color3.fromRGB(60,60,66), Size=Vector2.new(22,16), Position=pos, ZIndex=z, Filled=false})
+
+    -- Panel
+    local panBg    = Draw("Square",{Color=Color3.fromRGB(17,17,20), Size=Vector2.new(w,self._panelH), Position=pos, ZIndex=80, Visible=false})
+    local panBdr   = Draw("Square",{Color=T.BdrPopup, Size=Vector2.new(w+2,self._panelH+2), Position=pos, ZIndex=79, Filled=false, Visible=false})
+
+    -- SV square (approximated by a solid colored square + label)
+    local svW,svH = w-4, 130
+    local svBg    = Draw("Square",{Color=Color3.fromRGB(255,0,0), Size=Vector2.new(svW,svH), Position=pos, ZIndex=81, Visible=false})
+    -- White gradient (left→right) drawn on top using a semi-transparent white square
+    local svWhite = Draw("Square",{Color=Color3.fromRGB(255,255,255), Transparency=0.5, Size=Vector2.new(svW,svH), Position=pos, ZIndex=82, Visible=false})
+    -- Black gradient (bottom) drawn using a semi-transparent black square
+    local svBlack = Draw("Square",{Color=Color3.fromRGB(0,0,0), Transparency=0.5, Size=Vector2.new(svW,svH), Position=pos, ZIndex=83, Visible=false})
+    -- SV handle
+    local svHandle= Draw("Square",{Color=Color3.fromRGB(255,255,255), Size=Vector2.new(8,8), Position=pos, ZIndex=84, Visible=false})
+    local svHBdr  = Draw("Square",{Color=Color3.fromRGB(0,0,0), Size=Vector2.new(10,10), Position=pos, ZIndex=83, Filled=false, Visible=false})
+
+    -- Hue bar  (approximated)
+    local hueBar  = Draw("Square",{Color=Color3.fromRGB(255,0,0), Size=Vector2.new(svW,12), Position=pos, ZIndex=81, Visible=false})
+    -- We'll tint hue bar dynamically — for a real rainbow we'd need an Image
+    -- Use a simple colored bar approach; actual hue image not available without HttpGet
+    local hueHandle=Draw("Square",{Color=Color3.fromRGB(255,255,255), Size=Vector2.new(6,12), Position=pos, ZIndex=82, Visible=false})
+    local hueHBdr = Draw("Square",{Color=Color3.fromRGB(0,0,0), Size=Vector2.new(8,14), Position=pos, ZIndex=81, Filled=false, Visible=false})
+
+    -- Hex label
+    local hexTxt  = Draw("Text",{Text="#FFFFFF", Color=T.TextPrimary, Font=2, Size=12, ZIndex=82, Outline=true, Position=pos, Visible=false})
+
+    self._draws  = {nameTxt=nameTxt, swatch=swatch, swBdr=swBdr,
+                    panBg=panBg, panBdr=panBdr,
+                    svBg=svBg, svWhite=svWhite, svBlack=svBlack,
+                    svHandle=svHandle, svHBdr=svHBdr,
+                    hueBar=hueBar, hueHandle=hueHandle, hueHBdr=hueHBdr,
+                    hexTxt=hexTxt}
+    self._allD   = {nameTxt,swatch,swBdr}
+    self._panelD = {panBg,panBdr,svBg,svWhite,svBlack,svHandle,svHBdr,hueBar,hueHandle,hueHBdr,hexTxt}
+    self._w      = w
+    self._h_     = 22
+
+    -- HSV state
+    local h,s,v2 = Color3.toHSV(self._color)
+    self._h_hsv  = h; self._s = s; self._v = v2
+    local svDrag, hueDrag = false, false
+
+    local function applyColor()
+        local c = Color3.fromHSV(self._h_hsv, self._s, self._v)
+        self._color  = c
+        swatch.Color = c
+        svBg.Color   = Color3.fromHSV(self._h_hsv,1,1)
+        hexTxt.Text  = string.format("#%02X%02X%02X",math.floor(c.R*255),math.floor(c.G*255),math.floor(c.B*255))
+        -- position sv handle
+        local sp = svBg.Position
+        local sw,sh2 = svW, svH
+        svHandle.Position  = Vector2.new(sp.X + self._s*sw - 4, sp.Y + (1-self._v)*sh2 - 4)
+        svHBdr.Position    = Vector2.new(sp.X + self._s*sw - 5, sp.Y + (1-self._v)*sh2 - 5)
+        -- hue handle
+        local hp = hueBar.Position
+        hueHandle.Position = Vector2.new(hp.X + (1-self._h_hsv)*svW - 3, hp.Y)
+        hueHBdr.Position   = Vector2.new(hp.X + (1-self._h_hsv)*svW - 4, hp.Y-1)
+        hueBar.Color       = Color3.fromHSV(self._h_hsv,1,1)
+        if self._flag then Ember.Flags[self._flag] = c end
+        pcall(self._cb, c)
+    end
+    self._applyColor = applyColor
+    applyColor()
+
+    -- Toggle open/close
+    Conn(_mb1down, function(mp)
+        if not swatch.Visible then return end
+        if Inside(swatch.Position, swatch.Size) or Inside(swBdr.Position, swBdr.Size) then
+            self._open = not self._open
+            local v = self._open
+            for _,d in ipairs(self._panelD) do d.Visible = v end
+            self._h = v and (22 + self._panelH + 4) or 22
+            self._sec:_reflow()
+            if self._sec._col then self._sec._col:_reflow() end
+            return
+        end
+
+        if self._open then
+            -- SV area
+            if Inside(svBg.Position, Vector2.new(svW, svH)) then
+                svDrag = true
+                local sp = svBg.Position
+                self._s  = math.clamp((mp.X-sp.X)/svW, 0,1)
+                self._v  = 1-math.clamp((mp.Y-sp.Y)/svH, 0,1)
+                applyColor()
+                return
+            end
+            -- Hue bar
+            if Inside(hueBar.Position, Vector2.new(svW,12)) then
+                hueDrag = true
+                local hp = hueBar.Position
+                self._h_hsv = 1-math.clamp((mp.X-hp.X)/svW, 0,1)
+                applyColor()
+                return
+            end
+            -- Outside panel → close
+            if not Inside(panBg.Position, panBg.Size) then
+                self._open = false
+                for _,d in ipairs(self._panelD) do d.Visible = false end
+                self._h = 22
+                self._sec:_reflow()
+                if self._sec._col then self._sec._col:_reflow() end
+            end
+        end
+    end)
+    Conn(_mb1up, function() svDrag=false; hueDrag=false end)
+    Conn(_mousemov, function(mp)
+        if svDrag and self._open then
+            local sp = svBg.Position
+            self._s = math.clamp((mp.X-sp.X)/svW, 0,1)
+            self._v = 1-math.clamp((mp.Y-sp.Y)/svH, 0,1)
+            applyColor()
+        end
+        if hueDrag and self._open then
+            local hp = hueBar.Position
+            self._h_hsv = 1-math.clamp((mp.X-hp.X)/svW, 0,1)
+            applyColor()
+        end
+    end)
+
+    if self._flag then Ember.Flags[self._flag] = self._color end
+    section:_addItem(self)
+    return self
+end
+
+function Colorpicker:_moveTo(pos)
+    local d = self._draws
+    local w = self._w
+    d.nameTxt.Position = pos
+    d.swatch.Position  = Vector2.new(pos.X+w-22, pos.Y+4)
+    d.swBdr.Position   = Vector2.new(pos.X+w-23, pos.Y+3)
+    -- panel
+    local py = pos.Y + 24
+    d.panBg.Position   = Vector2.new(pos.X, py)
+    d.panBdr.Position  = Vector2.new(pos.X-1, py-1)
+    local svW = w-4
+    d.svBg.Position    = Vector2.new(pos.X+2, py+4)
+    d.svWhite.Position = Vector2.new(pos.X+2, py+4)
+    d.svBlack.Position = Vector2.new(pos.X+2, py+4)
+    local svH = 130
+    d.hueBar.Position  = Vector2.new(pos.X+2, py+4+svH+6)
+    d.hueHandle.Position= Vector2.new(pos.X+2, py+4+svH+6)
+    d.hueHBdr.Position = Vector2.new(pos.X+1, py+3+svH+6)
+    d.hexTxt.Position  = Vector2.new(pos.X+2, py+4+svH+6+16)
+    -- re-apply to place handles
+    self:_applyColor()
+end
+
+function Colorpicker:_shiftAll(dx,dy)
+    for _,d in ipairs(self._allD) do d.Position = Vector2.new(d.Position.X+dx, d.Position.Y+dy) end
+    for _,d in ipairs(self._panelD) do d.Position = Vector2.new(d.Position.X+dx, d.Position.Y+dy) end
+end
+
+function Colorpicker:_setVisible(v)
+    for _,d in ipairs(self._allD) do d.Visible = v end
+    if not v then
+        for _,d in ipairs(self._panelD) do d.Visible = false end
+        self._open = false
+    end
+end
+
+function Colorpicker:_tick() end
+function Colorpicker:Set(c) self._color=c; local h,s,v=c:ToHSV(); self._h_hsv=h;self._s=s;self._v=v; self._applyColor() end
+function Colorpicker:Get()  return self._color end
+
+-- ═══════════════════════════════════════════════════════════════════════════
+--  TEXTBOX widget
+-- ═══════════════════════════════════════════════════════════════════════════
+local Textbox = setmetatable({},{__index=Widget})
+Textbox.__index = Textbox
+
+function Textbox.new(section, data)
+    local self   = setmetatable({}, Textbox)
+    self._sec    = section
+    self._text   = data.text or ""
+    self._flag   = data.flag
+    self._cb     = data.callback or function() end
+    self._phld   = data.placeholder or ""
+    self._value  = data.default or ""
+    self._focus  = false
+    self._input  = self._value
+    self._h      = 36
+    self._draws  = {}
+
+    local T = Theme
+    local z = 30
+    local pos = Vector2.new(0,0)
+    local w   = section._w - 16
+
+    local nameTxt  = Draw("Text",{Text=self._text, Color=T.TextLabel, Font=2, Size=13, ZIndex=z, Outline=true, Position=pos})
+    local boxBg    = Draw("Square",{Color=Color3.fromRGB(14,14,17), Size=Vector2.new(w,18), Position=pos, ZIndex=z})
+    local boxBdr   = Draw("Square",{Color=Color3.fromRGB(36,36,42), Size=Vector2.new(w+2,20), Position=pos, ZIndex=z-1, Filled=false})
+    local inputTxt = Draw("Text",{Text=self._value~="" and self._value or self._phld,
+                            Color=self._value~="" and T.TextPrimary or T.TextDim,
+                            Font=2, Size=13, ZIndex=z+1, Outline=true, Position=pos})
+    local cursor   = Draw("Square",{Color=T.Accent, Size=Vector2.new(1,13), Position=pos, ZIndex=z+2, Visible=false})
+
+    self._draws = {nameTxt=nameTxt, boxBg=boxBg, boxBdr=boxBdr, inputTxt=inputTxt, cursor=cursor}
+    self._allD  = {nameTxt,boxBg,boxBdr,inputTxt,cursor}
+    self._w     = w
+
+    local function updateDisplay()
+        if self._focus then
+            inputTxt.Text  = self._input.."▌"
+            inputTxt.Color = T.TextPrimary
+        else
+            if self._input == "" then
+                inputTxt.Text  = self._phld
+                inputTxt.Color = T.TextDim
+            else
+                inputTxt.Text  = self._input
+                inputTxt.Color = T.TextPrimary
+            end
+        end
+    end
+
+    local function gainFocus()
+        self._focus = true
+        boxBdr.Color = T.Accent
+        updateDisplay()
+        -- ContextActionService-style input capture
+        local c; c = Conn(UIS.InputBegan, function(inp, gp)
+            if gp then return end
+            if inp.KeyCode == Enum.KeyCode.Return or inp.KeyCode == Enum.KeyCode.KeypadEnter then
+                self._value = self._input
+                if self._flag then Ember.Flags[self._flag] = self._value end
+                pcall(self._cb, self._value)
+                self._focus = false
+                boxBdr.Color = Color3.fromRGB(36,36,42)
+                updateDisplay()
+                c:Disconnect()
+            elseif inp.KeyCode == Enum.KeyCode.Escape then
+                self._input = self._value
+                self._focus = false
+                boxBdr.Color = Color3.fromRGB(36,36,42)
+                updateDisplay()
+                c:Disconnect()
+            elseif inp.KeyCode == Enum.KeyCode.BackSpace then
+                self._input = self._input:sub(1,-2)
+                updateDisplay()
+            elseif #inp.KeyCode.Name == 1 then
+                local ch = UIS:IsKeyDown(Enum.KeyCode.LeftShift) and inp.KeyCode.Name or inp.KeyCode.Name:lower()
+                self._input = self._input..ch
+                updateDisplay()
+            elseif inp.KeyCode == Enum.KeyCode.Space then
+                self._input = self._input.." "
+                updateDisplay()
+            end
+        end)
+    end
+
+    Conn(_mb1down, function(mp)
+        if not boxBg.Visible then return end
+        if Inside(boxBg.Position, boxBg.Size) then
+            if not self._focus then gainFocus() end
+        else
+            if self._focus then
+                self._value = self._input
+                if self._flag then Ember.Flags[self._flag] = self._value end
+                pcall(self._cb, self._value)
+                self._focus = false
+                boxBdr.Color = Color3.fromRGB(36,36,42)
+                updateDisplay()
+            end
+        end
+    end)
+
+    updateDisplay()
+    if self._flag then Ember.Flags[self._flag] = self._value end
+    section:_addItem(self)
+    return self
+end
+
+function Textbox:_moveTo(pos)
+    local d = self._draws
+    d.nameTxt.Position  = pos
+    d.boxBg.Position    = Vector2.new(pos.X, pos.Y+16)
+    d.boxBdr.Position   = Vector2.new(pos.X-1, pos.Y+15)
+    d.inputTxt.Position = Vector2.new(pos.X+6, pos.Y+19)
+end
+
+function Textbox:_shiftAll(dx,dy)
+    for _,d in ipairs(self._allD) do d.Position = Vector2.new(d.Position.X+dx, d.Position.Y+dy) end
+end
+
+function Textbox:_setVisible(v)
+    for _,d in ipairs(self._allD) do d.Visible = v end
+end
+
+function Textbox:_tick() end
+function Textbox:Set(t) self._input=t; self._value=t end
+function Textbox:Get()  return self._value end
+
+-- ═══════════════════════════════════════════════════════════════════════════
+--  LABEL widget
+-- ═══════════════════════════════════════════════════════════════════════════
+local Label = setmetatable({},{__index=Widget})
+Label.__index = Label
+
+function Label.new(section, data)
+    local self = setmetatable({}, Label)
+    self._sec  = section
+    self._h    = 16
+    self._txt  = Draw("Text",{Text=data.text or "", Color=Theme.TextDim, Font=2, Size=13, ZIndex=30, Outline=true, Position=Vector2.new(0,0)})
+    self._allD = {self._txt}
+    section:_addItem(self)
+    return self
+end
+
+function Label:_moveTo(pos)   self._txt.Position = pos end
+function Label:_shiftAll(dx,dy) self._txt.Position = Vector2.new(self._txt.Position.X+dx, self._txt.Position.Y+dy) end
+function Label:_setVisible(v)  self._txt.Visible = v end
+function Label:_tick()         end
+function Label:Set(t)          self._txt.Text = t end
+function Label:Get()           return self._txt.Text end
+
+-- ═══════════════════════════════════════════════════════════════════════════
+--  SEPARATOR widget
+-- ═══════════════════════════════════════════════════════════════════════════
+local Separator = setmetatable({},{__index=Widget})
+Separator.__index = Separator
+
+function Separator.new(section, data)
+    local self = setmetatable({}, Separator)
+    self._sec  = section
+    self._h    = 14
+    local T    = Theme
+    local w    = section._w - 16
+    self._line = Draw("Square",{Color=T.BdrSep, Size=Vector2.new(w,1), Position=Vector2.new(0,0), ZIndex=30})
+    self._lbl  = Draw("Text",{Text=data.text or "", Color=T.TextDim, Font=2, Size=11, ZIndex=31, Outline=true,
+                        Position=Vector2.new(0,0), Center=true})
+    self._allD = {self._line, self._lbl}
+    section:_addItem(self)
+    return self
+end
+
+function Separator:_moveTo(pos)
+    self._line.Position = Vector2.new(pos.X, pos.Y+6)
+    self._lbl.Position  = Vector2.new(pos.X + (self._sec._w-16)/2, pos.Y)
+end
+function Separator:_shiftAll(dx,dy)
+    for _,d in ipairs(self._allD) do d.Position = Vector2.new(d.Position.X+dx, d.Position.Y+dy) end
+end
+function Separator:_setVisible(v)
+    for _,d in ipairs(self._allD) do d.Visible = v end
+end
+function Separator:_tick() end
+
+-- ═══════════════════════════════════════════════════════════════════════════
+--  Section method wrappers
+-- ═══════════════════════════════════════════════════════════════════════════
+function Section:AddToggle(data)      return Toggle.new(self, data) end
+function Section:AddSlider(data)      return Slider.new(self, data) end
+function Section:AddButton(data)      return Button.new(self, data) end
+function Section:AddDropdown(data)    return Dropdown.new(self, data) end
+function Section:AddKeybind(data)     return Keybind.new(self, data) end
+function Section:AddColorpicker(data) return Colorpicker.new(self, data) end
+function Section:AddTextbox(data)     return Textbox.new(self, data) end
+function Section:AddLabel(data)       return Label.new(self, data) end
+function Section:AddSeparator(data)   return Separator.new(self, data) end
+
+-- ═══════════════════════════════════════════════════════════════════════════
+--  COLUMN
+-- ═══════════════════════════════════════════════════════════════════════════
 local Column = {}
 Column.__index = Column
 
-function Column.new(parent, width)
-    local self = setmetatable({}, Column)
-    self._frame = New("ScrollingFrame",{
-        Size = UDim2.new(width, 0, 1, 0),
-        BackgroundTransparency = 1,
-        ScrollBarThickness = 3,
-        ScrollingDirection = Enum.ScrollingDirection.Y,
-        AutomaticCanvasSize = Enum.AutomaticSize.Y,
-        BorderSizePixel = 0,
-    }, parent)
-    New("UIListLayout",{SortOrder=Enum.SortOrder.LayoutOrder, Padding=UDim.new(0,8)},self._frame)
-    New("UIPadding",{PaddingTop=UDim.new(0,8),PaddingLeft=UDim.new(0,8),PaddingRight=UDim.new(0,8),PaddingBottom=UDim.new(0,8)},self._frame)
+function Column.new(tab, absX, absY, absW, absH)
+    local self   = setmetatable({}, Column)
+    self._tab    = tab
+    self._x      = absX
+    self._y      = absY
+    self._w      = absW
+    self._h      = absH
+    self._sects  = {}
+    self._vis    = false
     return self
+end
+
+function Column:_reflow()
+    local pad = 10
+    local cy  = self._y + 4
+    for _, sect in ipairs(self._sects) do
+        if sect._pos.Y ~= cy or sect._pos.X ~= self._x+4 then
+            sect:_moveTo(Vector2.new(self._x+4, cy))
+        end
+        cy = cy + sect._h + pad
+    end
+end
+
+function Column:_setVisible(v)
+    self._vis = v
+    for _, sect in ipairs(self._sects) do
+        sect:_setVisible(v)
+    end
 end
 
 function Column:AddSection(name)
-    return Section.new(self, name)
+    local sect = Section.new(self, name, Vector2.new(self._x+4, self._y+4), self._w-8)
+    table.insert(self._sects, sect)
+    sect:_setVisible(self._vis)
+    self:_reflow()
+    return sect
 end
 
--- ══════════════════════════════════════════════════════════════════════════
+-- ═══════════════════════════════════════════════════════════════════════════
 --  TAB
--- ══════════════════════════════════════════════════════════════════════════
+-- ═══════════════════════════════════════════════════════════════════════════
 local Tab = {}
 Tab.__index = Tab
 
-function Tab.new(tabBtn, contentParent, sbWidth)
-    local self = setmetatable({}, Tab)
-    self._btn = tabBtn
-    self._columns = {}
+function Tab.new(win, name, btnPos)
+    local self   = setmetatable({}, Tab)
+    self._win    = win
+    self._name   = name
+    self._cols   = {}
+    self._vis    = false
+    self._active = false
 
-    self._page = New("Frame",{
-        Size=UDim2.new(1,0,1,0),
-        BackgroundTransparency=1,
-        Visible=false,
-    }, contentParent)
+    local T = Theme
+    local z = 10
 
-    New("UIListLayout",{
-        FillDirection=Enum.FillDirection.Horizontal,
-        SortOrder=Enum.SortOrder.LayoutOrder,
-    }, self._page)
+    -- Tab button
+    self._btnBg   = Draw("Square",{Color=Color3.fromRGB(0,0,0), Transparency=1, Size=Vector2.new(90,27), Position=btnPos, ZIndex=z+2})
+    self._btnBar  = Draw("Square",{Color=T.Accent, Size=Vector2.new(3,27), Position=btnPos, ZIndex=z+3, Visible=false})
+    self._btnTxt  = Draw("Text",{Text="  "..name, Color=T.TabInactive, Font=2, Size=13, ZIndex=z+4, Outline=true, Position=Vector2.new(btnPos.X+2, btnPos.Y+7)})
+
+    self._btnPos  = btnPos
+
+    -- Content area: filled by AddColumn
+    local cw = win._contentW
+    local ch = win._contentH
+    local cx = win._contentX
+    local cy = win._contentY
+    self._cx, self._cy, self._cw, self._ch = cx, cy, cw, ch
+
+    -- Click
+    Conn(_mb1down, function(mp)
+        if not self._btnBg.Visible then return end
+        if Inside(self._btnBg.Position, self._btnBg.Size) then
+            win:_selectTab(self)
+        end
+    end)
+
+    -- Hover
+    Conn(_mousemov, function(mp)
+        if not self._btnBg.Visible then return end
+        local hov = Inside(self._btnBg.Position, self._btnBg.Size)
+        if hov then
+            self._btnBg.Color         = T.SidebarActive
+            self._btnBg.Transparency  = 0
+        elseif not self._active then
+            self._btnBg.Transparency  = 1
+        end
+    end)
 
     return self
 end
 
-function Tab:AddColumn(widthScale)
-    widthScale = widthScale or (1 / (math.max(#self._columns + 1, 1)))
-    -- rebalance existing
-    local col = Column.new(self._page, widthScale)
-    col._frame.LayoutOrder = #self._columns + 1
-    table.insert(self._columns, col)
-    -- rebalance widths evenly
-    local each = 1 / #self._columns
-    for _, c in ipairs(self._columns) do
-        c._frame.Size = UDim2.new(each, 0, 1, 0)
+function Tab:_setActive(v)
+    self._active = v
+    self._btnBar.Visible   = v
+    self._btnTxt.Color     = v and Theme.TabActive or Theme.TabInactive
+    if v then
+        self._btnBg.Color        = Theme.SidebarActive
+        self._btnBg.Transparency = 0
+    else
+        self._btnBg.Transparency = 1
     end
+    for _, col in ipairs(self._cols) do
+        col:_setVisible(v)
+    end
+end
+
+function Tab:_setUIVisible(v)
+    self._btnBg.Visible  = v
+    self._btnBar.Visible = v and self._active
+    self._btnTxt.Visible = v
+    if not v then
+        for _, col in ipairs(self._cols) do col:_setVisible(false) end
+    elseif self._active then
+        for _, col in ipairs(self._cols) do col:_setVisible(true) end
+    end
+end
+
+function Tab:AddColumn(side)
+    -- side: "left"|"right", or auto-split
+    local n   = #self._cols + 1
+    local each= math.floor(self._cw / n)
+    -- rebalance
+    for i, col in ipairs(self._cols) do
+        col._w = each
+        col._x = self._cx + (i-1)*each
+        col:_reflow()
+    end
+    local col = Column.new(self, self._cx+(n-1)*each, self._cy, each, self._ch)
+    table.insert(self._cols, col)
+    col:_setVisible(self._active)
     return col
 end
 
--- Convenience: one column sections (single-column tab)
 function Tab:AddSection(name)
-    if #self._columns == 0 then self:AddColumn(1) end
-    return self._columns[1]:AddSection(name)
+    -- Convenience: single column
+    if #self._cols == 0 then self:AddColumn() end
+    return self._cols[1]:AddSection(name)
 end
 
-function Tab:_show()
-    self._page.Visible = true
-    self._btn.TextColor3 = T.TabActive
-end
-
-function Tab:_hide()
-    self._page.Visible = false
-    self._btn.TextColor3 = T.TabInactive
-end
-
--- ══════════════════════════════════════════════════════════════════════════
+-- ═══════════════════════════════════════════════════════════════════════════
 --  WINDOW
--- ══════════════════════════════════════════════════════════════════════════
+-- ═══════════════════════════════════════════════════════════════════════════
 local Window = {}
 Window.__index = Window
 
 function Window.new(name, size)
-    local self = setmetatable({}, Window)
-    self._name    = name
-    self._size    = size or Vector2.new(610, 500)
-    self._tabs    = {}
-    self._activeTab = nil
-    self._visible = true
+    local self  = setmetatable({}, Window)
+    self._name  = name
+    self._size  = size or Vector2.new(610, 500)
+    self._tabs  = {}
+    self._vis   = true
+    self._tog   = Enum.KeyCode.Insert
+    self._drag  = false
+    self._dStart= Vector2.new(0,0)
+    self._dFrame= Vector2.new(0,0)
 
-    local W = self._size.X
-    local H = self._size.Y
-    local SB= T.SidebarWidth
-    local TB= T.TitlebarHeight
+    local W  = self._size.X
+    local H  = self._size.Y
+    local T  = Theme
+    local SB = T.SidebarW
+    local TB = T.TitlebarH
+    local z  = 5
+    local pos= Vector2.new(
+        math.floor(workspace.CurrentCamera.ViewportSize.X/2 - W/2),
+        math.floor(workspace.CurrentCamera.ViewportSize.Y/2 - H/2)
+    )
+    self._pos = pos
 
-    -- Root GUI
-    self._gui = MakeGui("EmberUI_"..name)
-
-    -- Main window frame (draggable)
-    self._frame = New("Frame",{
-        Name="Window",
-        Size=UDim2.fromOffset(W,H),
-        Position=UDim2.fromScale(0.5,0.5),
-        AnchorPoint=Vector2.new(0.5,0.5),
-        BackgroundColor3=T.Background,
-    }, self._gui)
-    Corner(T.CornerRadius, self._frame)
-    Stroke(1, Color3.fromRGB(36,36,40), self._frame)
-
+    -- ── Window chrome ────────────────────────────────────────────────────
+    -- Outer border (slightly larger)
+    self._bdr   = Draw("Square",{Color=T.BdrWin,  Size=Vector2.new(W+2,H+2),   Position=Vector2.new(pos.X-1,pos.Y-1), ZIndex=z-1, Filled=false})
+    -- Main bg
+    self._bg    = Draw("Square",{Color=T.WinBg,   Size=Vector2.new(W,H),        Position=pos, ZIndex=z})
     -- Titlebar
-    local titlebar = New("Frame",{
-        Size=UDim2.new(1,0,0,TB),
-        BackgroundColor3=T.Titlebar,
-    }, self._frame)
-    -- custom top rounded only
-    Corner(T.CornerRadius, titlebar)
-    -- cover bottom corners with a fill
-    New("Frame",{
-        Size=UDim2.new(1,0,0.5,0), Position=UDim2.new(0,0,0.5,0),
-        BackgroundColor3=T.Titlebar, ZIndex=0,
-    }, titlebar)
+    self._tb    = Draw("Square",{Color=T.Titlebar, Size=Vector2.new(W,TB),       Position=pos, ZIndex=z+1})
+    -- Titlebar bottom line
+    self._tbLine= Draw("Square",{Color=T.BdrWin,  Size=Vector2.new(W,1),        Position=Vector2.new(pos.X,pos.Y+TB-1), ZIndex=z+2})
+    -- Logo square
+    self._logo  = Draw("Square",{Color=T.Accent,   Size=Vector2.new(20,20),      Position=Vector2.new(pos.X+8, pos.Y+7), ZIndex=z+3})
+    -- Logo inner
+    self._logoI = Draw("Square",{Color=T.Titlebar, Size=Vector2.new(10,10),      Position=Vector2.new(pos.X+13,pos.Y+12), ZIndex=z+4, Rotation=45})
+    -- Title text
+    self._title = Draw("Text",{Text=name,          Color=T.TextAccent, Font=2, Size=14, ZIndex=z+3, Outline=true, Position=Vector2.new(pos.X+34,pos.Y+9)})
+    -- Sidebar bg
+    self._sb    = Draw("Square",{Color=T.Sidebar,  Size=Vector2.new(SB,H-TB),    Position=Vector2.new(pos.X,pos.Y+TB), ZIndex=z+1})
+    -- Sidebar right border
+    self._sbLine= Draw("Square",{Color=T.BdrWin,   Size=Vector2.new(1,H-TB),     Position=Vector2.new(pos.X+SB-1,pos.Y+TB), ZIndex=z+3})
 
-    -- Title text (gradient shimmer on "ember")
-    local logoFrame = New("Frame",{Size=UDim2.fromOffset(20,20),Position=UDim2.fromOffset(8,7),BackgroundColor3=T.Accent},titlebar)
-    Corner(4, logoFrame)
-    -- Inner diamond
-    New("Frame",{Size=UDim2.fromOffset(10,10),Position=UDim2.fromOffset(5,5),BackgroundColor3=T.Titlebar,Rotation=45},logoFrame)
+    -- All chrome drawings (moved together on drag)
+    self._chrome= {self._bdr,self._bg,self._tb,self._tbLine,self._logo,self._logoI,self._title,self._sb,self._sbLine}
 
-    New("TextLabel",{
-        Text=name, Position=UDim2.fromOffset(34,0),
-        Size=UDim2.new(1,-44,1,0),
-        Font=T.TitleFont, TextSize=T.TitleFontSize,
-        TextColor3=T.Accent, BackgroundTransparency=1,
-        TextXAlignment=Enum.TextXAlignment.Left,
-    }, titlebar)
+    -- Content area dimensions (for tabs)
+    self._contentX = pos.X + SB
+    self._contentY = pos.Y + TB + 4
+    self._contentW = W - SB
+    self._contentH = H - TB - 8
 
-    -- Titlebar separator
-    New("Frame",{
-        Size=UDim2.new(1,0,0,1), Position=UDim2.new(0,0,1,-1),
-        BackgroundColor3=T.TitlebarLine,
-    }, titlebar)
-
-    -- Sidebar
-    local sidebar = New("Frame",{
-        Size=UDim2.fromOffset(SB, H-TB),
-        Position=UDim2.fromOffset(0,TB),
-        BackgroundColor3=T.Sidebar,
-    }, self._frame)
-    Corner(T.CornerRadius, sidebar)
-    New("Frame",{
-        Size=UDim2.new(0.5,0,1,0),Position=UDim2.new(0.5,0,0,0),
-        BackgroundColor3=T.Sidebar,ZIndex=0,
-    }, sidebar)
-    New("Frame",{
-        Size=UDim2.new(1,0,0.5,0), BackgroundColor3=T.Sidebar,ZIndex=0,
-    }, sidebar)
-    -- Right border of sidebar
-    New("Frame",{
-        Size=UDim2.fromOffset(1,H-TB), Position=UDim2.fromOffset(SB-1,0),
-        BackgroundColor3=T.TitlebarLine, ZIndex=3,
-    }, sidebar)
-
-    self._tabList = New("Frame",{
-        Size=UDim2.new(1,0,1,0),
-        BackgroundTransparency=1, ZIndex=2,
-    }, sidebar)
-    New("UIListLayout",{SortOrder=Enum.SortOrder.LayoutOrder},self._tabList)
-    New("UIPadding",{PaddingTop=UDim.new(0,6)},self._tabList)
-
-    -- Content area
-    self._content = New("Frame",{
-        Size=UDim2.new(1,-SB,1,-TB),
-        Position=UDim2.fromOffset(SB,TB),
-        BackgroundTransparency=1,
-    }, self._frame)
-
-    -- Dragging
-    local dragging,dragStart,frameStart=false
-    titlebar.InputBegan:Connect(function(inp)
-        if inp.UserInputType==Enum.UserInputType.MouseButton1 then
-            dragging=true; dragStart=inp.Position
-            frameStart=self._frame.Position
+    -- ── Dragging ─────────────────────────────────────────────────────────
+    Conn(_mb1down, function(mp)
+        if not self._tb.Visible then return end
+        if Inside(self._tb.Position, self._tb.Size) then
+            self._drag   = true
+            self._dStart = mp
+            self._dFrame = self._pos
         end
     end)
-    UIS.InputChanged:Connect(function(inp)
-        if dragging and inp.UserInputType==Enum.UserInputType.MouseMovement then
-            local d=inp.Position-dragStart
-            self._frame.Position=UDim2.new(
-                frameStart.X.Scale, frameStart.X.Offset+d.X,
-                frameStart.Y.Scale, frameStart.Y.Offset+d.Y
-            )
+    Conn(_mb1up, function() self._drag = false end)
+    Conn(_mousemov, function(mp)
+        if self._drag then
+            local dx = mp.X - self._dStart.X
+            local dy = mp.Y - self._dStart.Y
+            local np = Vector2.new(self._dFrame.X+dx, self._dFrame.Y+dy)
+            self:_moveTo(np)
         end
     end)
-    UIS.InputEnded:Connect(function(inp)
-        if inp.UserInputType==Enum.UserInputType.MouseButton1 then dragging=false end
-    end)
 
-    -- Toggle visibility (default: Insert)
-    self._toggleKey = Enum.KeyCode.Insert
-    UIS.InputBegan:Connect(function(inp,gp)
+    -- Toggle visibility
+    Conn(UIS.InputBegan, function(inp,gp)
         if gp then return end
-        if inp.KeyCode==self._toggleKey then
-            self._visible=not self._visible
-            self._frame.Visible=self._visible
+        if inp.KeyCode == self._tog then
+            self:SetVisible(not self._vis)
         end
     end)
 
-    -- Keybind runtime loop
-    RunService.Heartbeat:Connect(function()
+    -- Per-frame tick for widgets
+    Conn(RunService.Heartbeat, function()
         for _, item in ipairs(Ember._items) do
-            if item.bind and item.bind.key~=Enum.KeyCode.Unknown then
-                local held = UIS:IsKeyDown(item.bind.key)
-                if item.bind.mode=="Toggle" then
-                    if held and not item._prev then
-                        item.toggle()
-                    end
-                    item._prev=held
-                elseif item.bind.mode=="Hold" then
-                    -- for toggles this would force state; skip for now
-                elseif item.bind.mode=="Always" then
-                    item.toggle()
-                end
-            end
+            if item._tick then item:_tick() end
         end
     end)
 
     return self
 end
 
-function Window:SetToggleKey(kc)
-    self._toggleKey = kc
+function Window:_moveTo(pos)
+    local dx = pos.X - self._pos.X
+    local dy = pos.Y - self._pos.Y
+    self._pos = pos
+    -- move chrome
+    for _, d in ipairs(self._chrome) do
+        d.Position = Vector2.new(d.Position.X+dx, d.Position.Y+dy)
+    end
+    -- move tab buttons
+    for _, tab in ipairs(self._tabs) do
+        tab._btnBg.Position  = Vector2.new(tab._btnBg.Position.X+dx,  tab._btnBg.Position.Y+dy)
+        tab._btnBar.Position = Vector2.new(tab._btnBar.Position.X+dx, tab._btnBar.Position.Y+dy)
+        tab._btnTxt.Position = Vector2.new(tab._btnTxt.Position.X+dx, tab._btnTxt.Position.Y+dy)
+        -- move columns
+        for _, col in ipairs(tab._cols) do
+            col._x = col._x + dx
+            col._y = col._y + dy
+            for _, sect in ipairs(col._sects) do
+                sect:_moveTo(Vector2.new(sect._pos.X+dx, sect._pos.Y+dy))
+            end
+        end
+    end
+    -- update stored content origin
+    self._contentX = self._contentX + dx
+    self._contentY = self._contentY + dy
 end
 
-function Window:AddTab(name, icon)
-    local SB = T.SidebarWidth
+function Window:SetVisible(v)
+    self._vis = v
+    for _, d in ipairs(self._chrome) do d.Visible = v end
+    for _, tab in ipairs(self._tabs) do tab:_setUIVisible(v) end
+    _KbPopup.Close()
+end
 
-    -- Sidebar button
-    local btn = New("TextButton",{
-        Text="  "..name,
-        Size=UDim2.new(1,0,0,27),
-        Font=T.Font, TextSize=T.FontSize,
-        BackgroundColor3=Color3.fromRGB(0,0,0),
-        BackgroundTransparency=1,
-        TextColor3=T.TabInactive,
-        AutoButtonColor=false,
-        TextXAlignment=Enum.TextXAlignment.Left,
-        LayoutOrder=#self._tabs+1,
-        ZIndex=3,
-    }, self._tabList)
+function Window:SetToggleKey(kc)
+    self._tog = kc
+end
 
-    -- Active indicator bar
-    local bar = New("Frame",{
-        Size=UDim2.fromOffset(3,27),
-        BackgroundColor3=T.Accent,
-        Visible=false, ZIndex=4,
-    }, btn)
-    Corner(2, bar)
+function Window:_selectTab(selTab)
+    for _, tab in ipairs(self._tabs) do
+        tab:_setActive(tab == selTab)
+    end
+end
 
-    local tab = Tab.new(btn, self._content, SB)
+function Window:AddTab(name)
+    local SB  = Theme.SidebarW
+    local TB  = Theme.TitlebarH
+    local idx = #self._tabs
+    local btnY= self._pos.Y + TB + 6 + idx*27
+
+    local tab = Tab.new(self, name, Vector2.new(self._pos.X, btnY))
     table.insert(self._tabs, tab)
 
-    btn.MouseButton1Click:Connect(function()
-        for _, t in ipairs(self._tabs) do
-            t:_hide()
-            local b=t._btn:FindFirstChild("Frame")
-            if b then b.Visible=false end
-            t._btn.BackgroundTransparency=1
-        end
-        tab:_show()
-        bar.Visible=true
-        btn.BackgroundColor3=Color3.fromRGB(22,22,26)
-        btn.BackgroundTransparency=0
-    end)
+    -- Content area dimensions must be passed properly
+    tab._cx   = self._contentX
+    tab._cy   = self._contentY
+    tab._cw   = self._contentW
+    tab._ch   = self._contentH
 
-    btn.MouseEnter:Connect(function()
-        if self._activeTab~=tab then
-            Tween(btn,0.1,{BackgroundTransparency=0,BackgroundColor3=Color3.fromRGB(18,18,22)})
-        end
-    end)
-    btn.MouseLeave:Connect(function()
-        if self._activeTab~=tab then
-            Tween(btn,0.1,{BackgroundTransparency=1})
-        end
-    end)
-
-    -- Auto-select first tab
-    if #self._tabs==1 then
-        tab:_show()
-        bar.Visible=true
-        btn.BackgroundColor3=Color3.fromRGB(22,22,26)
-        btn.BackgroundTransparency=0
-        self._activeTab=tab
+    tab:_setUIVisible(self._vis)
+    if #self._tabs == 1 then
+        self:_selectTab(tab)
     end
-
     return tab
 end
 
--- ══════════════════════════════════════════════════════════════════════════
---  PUBLIC API  (Ember:AddWindow)
--- ══════════════════════════════════════════════════════════════════════════
-function Ember:AddWindow(name, size)
+-- ═══════════════════════════════════════════════════════════════════════════
+--  PUBLIC API
+-- ═══════════════════════════════════════════════════════════════════════════
+function Ember:CreateWindow(name, size)
     local w = Window.new(name, size)
     table.insert(self._windows, w)
     return w
 end
 
-function Ember:GetFlag(flag)
-    return self.Flags[flag]
-end
-
 function Ember:SetTheme(overrides)
-    for k,v in pairs(overrides) do T[k]=v end
+    for k,v in next,overrides do Theme[k]=v end
 end
 
+function Ember:Unload()
+    for _,c in ipairs(self._conns) do pcall(function() c:Disconnect() end) end
+    for _,d in ipairs(self._draws) do pcall(function() d:Remove() end) end
+    self._conns = {}
+    self._draws = {}
+    self._items = {}
+    self._windows = {}
+end
+
+getgenv().Ember = Ember
 return Ember
